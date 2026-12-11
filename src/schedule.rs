@@ -28,7 +28,7 @@ impl Timetable {
     /// The first run strictly after `after`.
     pub fn next(&self, after: Timestamp) -> Result<Timestamp> {
         self.cron
-            .find_next_occurrence(&after.to_zoned(self.zone.clone()), false)
+            .find_next_occurrence(&after.to_zoned_datetime(self.zone.clone()), false)
             .map(|next| next.timestamp())
             .map_err(|error| anyhow!("the cron schedule never runs again: {error}"))
     }
@@ -41,7 +41,7 @@ mod tests {
     fn utc(y: i16, mo: i8, d: i8, h: i8, mi: i8) -> Timestamp {
         jiff::civil::date(y, mo, d)
             .at(h, mi, 0, 0)
-            .to_zoned(TimeZone::UTC)
+            .to_zoned_datetime(TimeZone::UTC)
             .unwrap()
             .timestamp()
     }
@@ -79,6 +79,9 @@ mod tests {
                 .to_string()
         };
         assert!(error("every day", None).contains("invalid cron schedule"));
+        // Older parsers ran these on another schedule: Saturdays, and the 5th.
+        assert!(error("0 3 * * SUN6", None).contains("invalid cron schedule"));
+        assert!(error("0 3 5, * *", None).contains("invalid cron schedule"));
         assert!(error("0 3 * * *", Some("Mars/Olympus")).contains("not a known time zone"));
     }
 }

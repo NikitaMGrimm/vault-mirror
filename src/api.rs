@@ -220,6 +220,9 @@ impl Default for ClientOptions {
 
 pub fn build_http_client(options: &ClientOptions) -> Result<reqwest::Client> {
     // Idempotent; the first caller in the process installs the provider.
+    // rustls deprecates ring for lacking post-quantum key exchange; its
+    // replacement, aws-lc-rs, needs a C toolchain on every release target.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut headers = reqwest::header::HeaderMap::new();
     let mut header = |name: &'static str, value: &str| {
