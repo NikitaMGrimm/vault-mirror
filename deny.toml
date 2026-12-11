@@ -19,13 +19,6 @@ ignore = [
   # age's localization macros use basic-toml only at build time to read
   # dependency-owned manifests. No maintained upstream release replaces it.
   { id = "RUSTSEC-2026-0374", reason = "build-time localization parser; no vault input" },
-  # age pulls in P-256 support, but backups use only typed X25519 and scrypt
-  # identities. Keep this exception out of the RSA dependency path.
-  { id = "RUSTSEC-2026-0387", reason = "age's P-256 code is unused; bans below keep vulnerable versions out of other dependency paths" },
-  # age 0.12 reaches curve25519-dalek 4 only through x25519-dalek, whose x-only
-  # multiplication the advisory lists as unaffected. The 4.x AVX-512 backend
-  # also needs a nightly compiler. No 4.x release has the fix.
-  { id = "RUSTSEC-2026-0620", reason = "x25519-dalek's x-only path is unaffected; bans below keep vulnerable versions out of other dependency paths" },
 ]
 
 [licenses]
@@ -47,8 +40,6 @@ multiple-versions = "allow"
 wildcards = "deny"
 deny = [
   { name = "chrono", wrappers = ["bitwarden-logging", "schemars"], reason = "only the Bitwarden SDK dependencies may bring in chrono" },
-  { name = "crypto-bigint", version = "<0.7.6", wrappers = ["elliptic-curve"], reason = "RUSTSEC-2026-0387: only age's unused P-256 path may use an unpatched version" },
-  { name = "curve25519-dalek", version = "<5.1.0", wrappers = ["x25519-dalek"], reason = "RUSTSEC-2026-0620: only age's x25519-dalek may use an unpatched version" },
 ]
 
 [sources]
