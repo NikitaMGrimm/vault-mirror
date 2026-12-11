@@ -10,7 +10,7 @@
 name: vault-mirror-sandbox
 
 x-vaultwarden: &vaultwarden
-  image: vaultwarden/server:1.37.4@sha256:efb3cde962015fcc036b2ea625242248611943b27212ebf4392841fb30fad055
+  image: vaultwarden/server:1.37.5@sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f
   tmpfs:
     - /data
   healthcheck:
@@ -25,10 +25,11 @@ x-environment: &environment
   INVITATIONS_ALLOWED: "true"
   ENABLE_WEBSOCKET: "false"
   LOG_LEVEL: "warn"
-  # The suite creates many accounts and logs in constantly.
-  LOGIN_RATELIMIT_MAX_BURST: "100000"
+  # The suite creates many accounts and logs in constantly. Vaultwarden
+  # ignores values above 65535 and uses its default burst of 10.
+  LOGIN_RATELIMIT_MAX_BURST: "65535"
   LOGIN_RATELIMIT_SECONDS: "1"
-  UNAUTHENTICATED_RATELIMIT_MAX_BURST: "100000"
+  UNAUTHENTICATED_RATELIMIT_MAX_BURST: "65535"
   UNAUTHENTICATED_RATELIMIT_SECONDS: "1"
 
 services:
