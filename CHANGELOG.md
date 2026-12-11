@@ -8,9 +8,8 @@ Notable changes for users. The format follows
 
 ### Fixed
 
-- update rsa to 0.10.0, which fixes the Marvin timing attack ([#154](https://github.com/NikitaMGrimm/vault-mirror/pull/154))
-- *(schedule)* reject schedules that would run at an unintended time ([#146](https://github.com/NikitaMGrimm/vault-mirror/pull/146))
-- update serde_json, url and curve25519-dalek past security advisories ([#144](https://github.com/NikitaMGrimm/vault-mirror/pull/144))
+- *(schedule)* reject malformed `SCHEDULE` expressions that ran at an unintended time, such as `0 3 * * SUN6` (Saturdays) or `0 3 5, * *`; `daemon` now stops at startup with an error ([#146](https://github.com/NikitaMGrimm/vault-mirror/pull/146))
+- update dependencies with security fixes: rsa against the Marvin timing attack, serde_json, url and curve25519-dalek ([#154](https://github.com/NikitaMGrimm/vault-mirror/pull/154), [#144](https://github.com/NikitaMGrimm/vault-mirror/pull/144))
 - *(config)* hide secret-file setting values in errors ([#132](https://github.com/NikitaMGrimm/vault-mirror/pull/132))
 
 ## [0.9.4](https://github.com/NikitaMGrimm/vault-mirror/compare/v0.9.3...v0.9.4) - 2026-11-20
