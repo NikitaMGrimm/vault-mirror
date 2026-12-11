@@ -65,7 +65,7 @@ services:
   # installation id is a made-up local value and there is no installation
   # key, so nothing is sent to Bitwarden's push relay.
   official:
-    image: ghcr.io/bitwarden/lite:2026.10.1@sha256:f2d693cc9ebf73f22c969dae3c36b3747b06edbd1fe2fca7291e5b61e309b960
+    image: ghcr.io/bitwarden/lite:2026.11.3@sha256:c59e637eef80bcafd431afa258114eea8abd61cf321e5733d8fe9eb18a85f409
     profiles: [official]
     environment:
       BW_DOMAIN: "127.0.0.1"
