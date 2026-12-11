@@ -76,6 +76,9 @@ impl Keys {
             }
         }
         create_private_dir(backups)?;
+        // age deprecates X25519 for lacking post-quantum security. Every key
+        // file holds one, and the recovery docs decrypt with `age -d -i`.
+        #[allow(deprecated)]
         let identity = age::x25519::Identity::generate();
         let text = format!(
             "# vault-mirror backup key\n# public key: {}\n{}\n",

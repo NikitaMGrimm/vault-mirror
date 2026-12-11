@@ -35,7 +35,7 @@ pkg-url = "{ repo }/releases/download/v{ version }/vault-mirror-{ version }-{ ta
 pkg-fmt = "zip"
 
 [dependencies]
-age = { version = "0.12.1", features = ["armor"] }
+age = { version = "0.13.0", features = ["armor"] }
 anstream = "1.0.0"
 anstyle = "1.0.14"
 anyhow = "1.0.104"
