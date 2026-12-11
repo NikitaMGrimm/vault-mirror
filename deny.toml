@@ -12,10 +12,6 @@ targets = [
 ignore = [
   # Bitwarden SDK 4 requires chrono through its logging and schema crates.
   { id = "RUSTSEC-2026-0543", reason = "unmaintained; restricted to the SDK dependencies below" },
-  # The Marvin timing attack on RSA decryption needs an attacker who can time
-  # many decryptions of ciphertexts they choose. vault-mirror decrypts a few
-  # organization keys per run, locally. No fixed `rsa` release exists.
-  { id = "RUSTSEC-2023-0071", reason = "not exploitable here; see comment" },
   # age's localization macros use basic-toml only at build time to read
   # dependency-owned manifests. No maintained upstream release replaces it.
   { id = "RUSTSEC-2026-0374", reason = "build-time localization parser; no vault input" },
