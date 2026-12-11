@@ -4,6 +4,15 @@ Notable changes for users. The format follows
 [Keep a Changelog](https://keepachangelog.com), and versions follow
 [Semantic Versioning](https://semver.org).
 
+## [0.9.5](https://github.com/NikitaMGrimm/vault-mirror/compare/v0.9.4...v0.9.5) - 2026-12-11
+
+### Fixed
+
+- update rsa to 0.10.0, which fixes the Marvin timing attack ([#154](https://github.com/NikitaMGrimm/vault-mirror/pull/154))
+- *(schedule)* reject schedules that would run at an unintended time ([#146](https://github.com/NikitaMGrimm/vault-mirror/pull/146))
+- update serde_json, url and curve25519-dalek past security advisories ([#144](https://github.com/NikitaMGrimm/vault-mirror/pull/144))
+- *(config)* hide secret-file setting values in errors ([#132](https://github.com/NikitaMGrimm/vault-mirror/pull/132))
+
 ## [0.9.4](https://github.com/NikitaMGrimm/vault-mirror/compare/v0.9.3...v0.9.4) - 2026-11-20
 
 ### Fixed
