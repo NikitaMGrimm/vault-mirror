@@ -38,6 +38,20 @@ for attempt in $(seq 180); do
   sleep 1
 done
 
+# The API and identity services start alongside the migration, and an API that
+# saw the database half-made can answer 500 until it restarts.
+docker compose exec -T official supervisorctl restart api identity >/dev/null
+for attempt in $(seq 60); do
+  docker compose exec -T official curl -fsS -o /dev/null http://127.0.0.1:8080/api/alive &&
+    docker compose exec -T official curl -fsS -o /dev/null http://127.0.0.1:8080/identity/alive &&
+    break
+  if (( attempt == 60 )); then
+    echo "the official server did not come back after restarting" >&2
+    exit 1
+  fi
+  sleep 1
+done
+
 # Attachments need a premium account with storage, which a self-hosted server
 # grants only through a license. The sandbox makes every account premium
 # instead, except those whose email starts with `free-`, which stand in for
