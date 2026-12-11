@@ -144,7 +144,11 @@ jobs:
             VAULT_MIRROR_SANDBOX_DEST_TLS="$OFFICIAL_TLS" \
             cargo test --locked --test mirror --test organization --test backup --test folders
       - if: failure()
-        run: docker compose -f sandbox/compose.yaml --profile official logs
+        run: |
+          docker compose -f sandbox/compose.yaml --profile official logs
+          # The server logs its exceptions to files, not to the container output.
+          docker compose -f sandbox/compose.yaml --profile official exec -T official \
+            tail -n 300 /var/log/bitwarden/api.log /var/log/bitwarden/identity.log
 
   # Dependency licences and RustSec advisories; see deny.toml.
   deny:
