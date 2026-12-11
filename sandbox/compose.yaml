@@ -109,14 +109,14 @@ services:
     network_mode: "service:official"
     command: ["azurite-blob", "--blobHost", "0.0.0.0", "--inMemoryPersistence", "--skipApiVersionCheck"]
   official-db:
-    image: postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+    image: postgres:19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
     profiles: [official]
     environment:
       POSTGRES_USER: bitwarden
       POSTGRES_PASSWORD: sandbox
       POSTGRES_DB: vault
-    # Postgres 18 keeps its data in a versioned directory below this one and
-    # refuses to start with anything mounted at the old `.../data`.
+    # Since version 18, Postgres keeps its data in a versioned directory below
+    # this one and refuses to start with anything mounted at the old `.../data`.
     tmpfs:
       - /var/lib/postgresql
     healthcheck:
