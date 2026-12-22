@@ -1055,8 +1055,7 @@ async fn a_destination_without_premium_takes_the_items_when_attachments_are_skip
         ),
         (2, 0)
     );
-    assert_eq!(first.warnings.len(), 1, "{:?}", first.warnings);
-    assert!(first.warnings[0].contains("SKIP_ATTACHMENTS"));
+    assert!(first.warnings.is_empty(), "{:?}", first.warnings);
     let mirrored = dest.load(&PERSONAL).await?;
     assert_eq!(mirrored.items.len(), 2);
     assert!(
@@ -1068,7 +1067,7 @@ async fn a_destination_without_premium_takes_the_items_when_attachments_are_skip
 
     let again = run(&source, &dest, &skipping()).await?;
     assert!(!again.changed);
-    assert_eq!(again.warnings.len(), 1);
+    assert!(again.warnings.is_empty(), "{:?}", again.warnings);
     let checked = check(&source, &dest, &skipping()).await?;
     assert_eq!(
         (

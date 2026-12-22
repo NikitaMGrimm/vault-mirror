@@ -126,8 +126,10 @@ here in the same pull request.
   than half of the copies.
 - Name the flag that allows a refused run once. The daemon takes no flags.
 - When the destination can't hold selected source content, fail the run.
-  `SKIP_ATTACHMENTS=true` explicitly excludes attachment synchronization,
-  with a warning. Backups still include every attachment.
+  `SKIP_ATTACHMENTS=true` explicitly excludes attachment synchronization, and
+  each run says how many it skipped. Backups still include every attachment.
+- Warn about what the user should look at, never about a setting that does what
+  they chose.
 
 ### Documentation
 

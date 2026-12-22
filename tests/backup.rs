@@ -417,7 +417,8 @@ async fn backups_keep_every_attachment_while_runs_skip_them() -> Result<()> {
         &[("SKIP_ATTACHMENTS", "true")],
     );
 
-    let first = app::run_once(&config, RunFlags::default(), &Capture::default()).await;
+    let output = Capture::default();
+    let first = app::run_once(&config, RunFlags::default(), &output).await;
     assert!(first.succeeded(), "{first:?}");
     assert!(matches!(
         first.mirror,
@@ -429,11 +430,11 @@ async fn backups_keep_every_attachment_while_runs_skip_them() -> Result<()> {
             ..
         })
     ));
-    assert!(
-        (first.warnings.iter()).any(|warning| warning.contains("SKIP_ATTACHMENTS")),
-        "{:?}",
-        first.warnings
-    );
+    let skipped = "info: Skipped copying 4 attachments, as SKIP_ATTACHMENTS is on; backups \
+                   include them";
+    let output = output.0.into_inner().unwrap();
+    assert!(output.iter().any(|line| line == skipped), "{output:?}");
+    assert!(first.warnings.is_empty(), "{:?}", first.warnings);
     assert_eq!(
         first.source_backup.as_ref().unwrap().attachments_downloaded,
         4

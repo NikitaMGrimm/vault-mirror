@@ -62,7 +62,7 @@ in your configuration.
 | `SKIP_ATTACHMENTS` | `false` | Set to `true` to mirror items without copying or removing their attachments. Backups still include all attachments. |
 
 With `SKIP_ATTACHMENTS=true`, copies keep the attachments they have and new
-copies get none. Each run warns that attachment copying is off.
+copies get none. Each run says how many attachments it skipped.
 
 ### Backups
 

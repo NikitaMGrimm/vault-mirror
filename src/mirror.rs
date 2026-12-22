@@ -667,12 +667,17 @@ impl<'a> Run<'a> {
             );
         }
         if self.options.skip_attachments {
-            self.warn(
-                "SKIP_ATTACHMENTS is on. Retained copies keep their attachments and new copies \
-                 get none. Backups still include every attachment. Set \
-                 SKIP_ATTACHMENTS=false to copy them again."
-                    .to_string(),
-            );
+            let live = source_vault.items.iter().filter(|item| !item.in_trash);
+            let skipped: usize = live.map(|item| item.attachments.len()).sum();
+            if skipped > 0 {
+                self.reporter.status(
+                    "Skipped",
+                    &format!(
+                        "copying {}, as SKIP_ATTACHMENTS is on; backups include them",
+                        count(skipped, "attachment")
+                    ),
+                );
+            }
         }
         let pair = plan::pair(&vault_key(self.source), &vault_key(self.dest));
         let plan = plan::plan(
