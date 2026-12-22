@@ -366,7 +366,7 @@ pub async fn create_organization(
 }
 
 fn seed_organization(owner: &TestAccount, name: &str) -> Result<String> {
-    let keys = provision::organization_keys(owner, name)?;
+    let keys = provision::organization_keys(owner)?;
     let org = uuid::Uuid::new_v4();
     let member = uuid::Uuid::new_v4();
     let collection = uuid::Uuid::new_v4();

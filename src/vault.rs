@@ -222,12 +222,20 @@ struct Keys {
 /// Membership ids by organization id.
 type Memberships = HashMap<String, String>;
 
+/// An organization the account is a confirmed member of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Organization {
+    pub id: String,
+    pub name: String,
+}
+
 /// One unlocked account on one server.
 pub struct Account {
     session: Session,
     keys: Keys,
     memberships: Memberships,
     pub user_id: String,
+    pub organizations: Vec<Organization>,
     /// Whether the account may upload attachments to its individual vault.
     /// Bitwarden requires a premium subscription; Vaultwarden reports every
     /// account as premium.
@@ -273,7 +281,8 @@ impl Account {
                 .context("key derivation task failed")??;
         let user = master.unlock_user_key(&text("key")?)?;
 
-        let mut organizations = HashMap::new();
+        let mut keys = HashMap::new();
+        let mut organizations = Vec::new();
         let mut member_ids = Memberships::new();
         let memberships = profile.get("organizations").and_then(Value::as_array);
         if memberships.is_some_and(|list| !list.is_empty()) {
@@ -285,7 +294,12 @@ impl Account {
                 ) else {
                     continue;
                 };
-                organizations.insert(id.to_string(), private.unwrap_shared_key(key)?);
+                keys.insert(id.to_string(), private.unwrap_shared_key(key)?);
+                let name = membership.get("name").and_then(Value::as_str);
+                organizations.push(Organization {
+                    id: id.to_string(),
+                    name: name.unwrap_or(id).to_string(),
+                });
                 if let Some(member) = membership.get("organizationUserId").and_then(Value::as_str) {
                     member_ids.insert(id.to_string(), member.to_string());
                 }
@@ -296,10 +310,11 @@ impl Account {
             session,
             keys: Keys {
                 user,
-                organizations,
+                organizations: keys,
             },
             memberships: member_ids,
             user_id,
+            organizations,
             premium,
         })
     }

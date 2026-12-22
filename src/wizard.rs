@@ -14,6 +14,7 @@ use dialoguer::{Confirm, Input, Password, Select, theme::ColorfulTheme};
 use vault_mirror::{
     app::{self, RunFlags},
     config::Config,
+    vault::{Account, Organization, Scope},
 };
 
 use crate::{Console, check_config, describe_vault};
@@ -85,19 +86,28 @@ pub async fn init(dir: &Path) -> Result<ExitCode> {
         written.push(("CA_CERT_FILE", path));
     }
 
-    let source = ask_vault(&theme, &mut env, "SOURCE", "the source").await?;
-    written.extend(source);
-    let mirror = Confirm::with_theme(&theme)
-        .with_prompt("Mirror the source into a second account?")
-        .default(true)
-        .interact()?;
+    let source = ask_vault(&theme, &mut env, "SOURCE", "the source", None).await?;
+    let source_organization = source.organization.clone();
+    written.extend(source.settings());
+    let mirror = confirm(&theme, "Mirror the source into a second account?", true)?;
     if mirror {
+        let place = match source_organization {
+            Some(_) => "an organization that this account owns or administers",
+            None => "this account",
+        };
         println!(
-            "vault-mirror keeps a copy of every source item in this account. It leaves \
-             everything else in the account as it is."
+            "vault-mirror keeps a copy of every source item in {place}.\n\
+             It leaves everything else in the account as it is."
         );
-        let dest = ask_vault(&theme, &mut env, "DEST", "the destination").await?;
-        written.extend(dest);
+        let source = source_organization.as_deref();
+        let dest = ask_vault(&theme, &mut env, "DEST", "the destination", source).await?;
+        let allow_loss = dest.organization.is_some()
+            && !dest.organization_updates_safe
+            && allow_metadata_loss(&theme)?;
+        written.extend(dest.settings());
+        if allow_loss {
+            written.push(("ALLOW_ORGANIZATION_METADATA_LOSS", "true".into()));
+        }
     }
 
     let choice = Select::with_theme(&theme)
@@ -188,13 +198,59 @@ fn next_steps(dir: &Path, check_failed: bool) -> String {
     )
 }
 
-/// Asks for one account until its login works, and returns its settings.
+/// Asks a yes or no question. It waits for Enter: a prompt that took `y`
+/// alone would leave the Enter pressed after it to answer the next question.
+fn confirm(theme: &ColorfulTheme, prompt: &str, default: bool) -> Result<bool> {
+    Ok(Confirm::with_theme(theme)
+        .with_prompt(prompt)
+        .default(default)
+        .wait_for_newline(true)
+        .interact()?)
+}
+
+/// Bitwarden's servers clear what members keep about an item for themselves
+/// when it is updated, so runs stop at the first update without permission.
+fn allow_metadata_loss(theme: &ColorfulTheme) -> Result<bool> {
+    println!(
+        "\nWhen a run updates an item in this organization, Bitwarden's server can erase the\n\
+         folder, favorite and archive state its members gave that item. Without permission\n\
+         for that, runs stop once a source item has changed. It affects nobody if you are\n\
+         the only member and don't use these in the organization."
+    );
+    confirm(
+        theme,
+        "Allow updates that can erase members' folders, favorites and archive state?",
+        false,
+    )
+}
+
+/// An account whose login worked, and the vault in it to use.
+struct Chosen {
+    names: [&'static str; 4],
+    values: [String; 4],
+    organization_name: &'static str,
+    /// Absent for the personal vault.
+    organization: Option<String>,
+    organization_updates_safe: bool,
+}
+
+impl Chosen {
+    fn settings(self) -> impl Iterator<Item = (&'static str, String)> {
+        let organization = self.organization.map(|id| (self.organization_name, id));
+        self.names.into_iter().zip(self.values).chain(organization)
+    }
+}
+
+/// Asks for one account until its login works, and for the vault in it if it
+/// has organizations. A destination needs one when the source is
+/// `source_organization`.
 async fn ask_vault(
     theme: &ColorfulTheme,
     env: &mut HashMap<String, String>,
     prefix: &str,
     role: &str,
-) -> Result<Vec<(&'static str, String)>> {
+    source_organization: Option<&str>,
+) -> Result<Chosen> {
     let names = match prefix {
         "SOURCE" => [
             "SOURCE_SERVER",
@@ -249,15 +305,22 @@ async fn ask_vault(
         for (name, value) in names.iter().zip(&values) {
             env.insert(name.to_string(), value.clone());
         }
-        match log_in(env, prefix, role).await {
-            Ok(()) => return Ok(names.into_iter().zip(values).collect()),
+        match choose_vault(theme, env, prefix, role, source_organization).await {
+            Ok((organization, organization_updates_safe)) => {
+                return Ok(Chosen {
+                    names,
+                    values,
+                    organization_name: match prefix {
+                        "SOURCE" => "SOURCE_ORGANIZATION_ID",
+                        _ => "DEST_ORGANIZATION_ID",
+                    },
+                    organization,
+                    organization_updates_safe,
+                });
+            }
             Err(error) => {
                 Console::error(&format!("{error:#}"));
-                let again = Confirm::with_theme(theme)
-                    .with_prompt("Try again?")
-                    .default(true)
-                    .interact()?;
-                if !again {
+                if !confirm(theme, "Try again?", true)? {
                     bail!("the login to {role} did not work");
                 }
             }
@@ -265,8 +328,94 @@ async fn ask_vault(
     }
 }
 
-/// Require backup's visibility checks before setup writes the account's settings.
-async fn log_in(env: &HashMap<String, String>, prefix: &str, role: &str) -> Result<()> {
+/// Logs in, and returns the organization to use, or none for the personal
+/// vault, and whether the server updates organization items safely.
+async fn choose_vault(
+    theme: &ColorfulTheme,
+    env: &HashMap<String, String>,
+    prefix: &str,
+    role: &str,
+    source_organization: Option<&str>,
+) -> Result<(Option<String>, bool)> {
+    loop {
+        // A login lists the organizations, so one made meanwhile shows up.
+        let account = log_in(env, prefix).await?;
+        // Personal vaults only go into personal vaults.
+        let personal = source_organization.is_none();
+        let organizations: Vec<&Organization> = match (prefix, source_organization) {
+            ("SOURCE", _) => account.organizations.iter().collect(),
+            (_, Some(source)) => (account.organizations.iter())
+                .filter(|organization| organization.id != source)
+                .collect(),
+            (_, None) => Vec::new(),
+        };
+        if organizations.is_empty() {
+            if personal {
+                let safe = read_scope(&account, &Scope::Personal, role).await?;
+                return Ok((None, safe));
+            }
+            Console::error(
+                "this account has no other organization to copy into. Create one in its web \
+                 vault, then look again",
+            );
+            if !confirm(theme, "Look again?", true)? {
+                bail!("{role} has no organization");
+            }
+            continue;
+        }
+        let mut labels = organization_labels(&organizations);
+        if personal {
+            labels.insert(0, "Personal vault".into());
+        }
+        let choice = Select::with_theme(theme)
+            .with_prompt(format!("Vault to use as {role}"))
+            .items(&labels)
+            .default(0)
+            .interact()?;
+        let organization = match (personal, choice) {
+            (true, 0) => None,
+            (true, choice) => Some(organizations[choice - 1].id.clone()),
+            (false, choice) => Some(organizations[choice].id.clone()),
+        };
+        let scope = organization
+            .clone()
+            .map_or(Scope::Personal, Scope::Organization);
+        match read_scope(&account, &scope, role).await {
+            Ok(safe) => return Ok((organization, safe)),
+            // The login works, so only the vault needs another answer.
+            Err(error) => Console::error(&format!("{error:#}")),
+        }
+    }
+}
+
+/// The organizations' names as the menu shows them, with the id where two
+/// share a name.
+fn organization_labels(organizations: &[&Organization]) -> Vec<String> {
+    (organizations.iter())
+        .map(|organization| {
+            let shared = |other: &&&Organization| other.name == organization.name;
+            // The server chose the name; it must not control the terminal.
+            let name = organization.name.replace(char::is_control, " ");
+            match organizations.iter().filter(shared).count() {
+                1 => format!("Organization {name}"),
+                _ => format!("Organization {name} ({})", organization.id),
+            }
+        })
+        .collect()
+}
+
+/// Require backup's visibility checks before setup writes the account's
+/// settings. Returns whether the server updates organization items safely.
+async fn read_scope(account: &Account, scope: &Scope, role: &str) -> Result<bool> {
+    let loaded = account.load_with_traits(scope).await?;
+    Console::status(
+        "Logged in",
+        &format!("to {role}: {}", describe_vault(loaded.vault())),
+    );
+    Ok(loaded.traits().organization_updates_safe)
+}
+
+async fn log_in(env: &HashMap<String, String>, prefix: &str) -> Result<Account> {
     let config = Config::from_env(env).map_err(|error| anyhow!("{error}"))?;
     let vault = match prefix {
         "SOURCE" => &config.source,
@@ -280,14 +429,7 @@ async fn log_in(env: &HashMap<String, String>, prefix: &str, role: &str) -> Resu
         bail!("this is the source account; the destination must be another account");
     }
     let http = app::http_client(&config)?;
-    let account =
-        app::open_account(&config.backups_dir, &http, vault, &prefix.to_lowercase()).await?;
-    let loaded = account.load_with_traits(&app::scope_of(vault)).await?;
-    Console::status(
-        "Logged in",
-        &format!("to {role}: {}", describe_vault(loaded.vault())),
-    );
-    Ok(())
+    app::open_account(&config.backups_dir, &http, vault, &prefix.to_lowercase()).await
 }
 
 /// The settings as `NAME=value` lines, taken literally: no quotes, no
@@ -574,11 +716,35 @@ mod tests {
                 ("BACKUPS_DIR".into(), dir.path().display().to_string()),
                 ("BACKUP_PASSPHRASE".into(), "synthetic passphrase".into()),
             ]);
-            let result = log_in(&env, "SOURCE", "the source").await;
+            let result = match log_in(&env, "SOURCE").await {
+                Ok(account) => read_scope(&account, &Scope::Personal, "the source").await,
+                Err(error) => Err(error),
+            };
             drop(stop);
             server.join().unwrap();
             result.unwrap();
         }
+    }
+
+    #[test]
+    fn organizations_are_told_apart_and_cannot_control_the_terminal() {
+        let organization = |id: &str, name: &str| Organization {
+            id: id.into(),
+            name: name.into(),
+        };
+        let organizations = [
+            organization("a", "Family"),
+            organization("b", "Work\u{1b}[2J"),
+            organization("c", "Family"),
+        ];
+        assert_eq!(
+            organization_labels(&organizations.iter().collect::<Vec<_>>()),
+            [
+                "Organization Family (a)",
+                "Organization Work [2J",
+                "Organization Family (c)"
+            ]
+        );
     }
 
     #[test]

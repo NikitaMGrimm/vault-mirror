@@ -157,9 +157,12 @@ If you write `compose.yaml` yourself, mount the certificate read-only and set
 
 ## Organizations
 
-To mirror one organization into another, set both `SOURCE_ORGANIZATION_ID` and
-`DEST_ORGANIZATION_ID`. An organization's id is in the web vault's address bar
-while the organization is open.
+To mirror one organization into another, choose it in `init`, or set both
+`SOURCE_ORGANIZATION_ID` and `DEST_ORGANIZATION_ID`. An organization's id is in
+the web vault's address bar while the organization is open.
+
+Each setup mirrors one vault. To mirror your personal vault and an
+organization, run `init` in a directory of its own for each.
 
 The account must see everything in each organization, or vault-mirror stops.
 Items in members' default collections count too.

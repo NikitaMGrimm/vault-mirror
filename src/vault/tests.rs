@@ -21,6 +21,7 @@ pub(crate) async fn account(url: &str, user: SymKey) -> Account {
         },
         memberships: Memberships::new(),
         user_id: "synthetic".into(),
+        organizations: Vec::new(),
         premium: true,
     }
 }
