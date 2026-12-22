@@ -8,11 +8,20 @@ Notable changes for users. The format follows
 
 ### Added
 
-- *(init)* set up organizations by choosing them from a list ([#159](https://github.com/NikitaMGrimm/vault-mirror/pull/159))
+- *(init)* set up organizations by choosing them from a list, without looking up their ids ([#159](https://github.com/NikitaMGrimm/vault-mirror/pull/159))
+- *(init)* the generated `compose.yaml` runs the container read-only and without privileges; to do the same in an existing one, add the `read_only`, `cap_drop` and `security_opt` lines from the [configuration guide](https://github.com/NikitaMGrimm/vault-mirror/blob/main/docs/configuration.md) ([#158](https://github.com/NikitaMGrimm/vault-mirror/pull/158))
 
 ### Fixed
 
-- recover from failed attachment uploads and follow SCHEDULE in the health check ([#158](https://github.com/NikitaMGrimm/vault-mirror/pull/158))
+- recover from a failed attachment upload on the next run, without `--allow-overwrite` ([#158](https://github.com/NikitaMGrimm/vault-mirror/pull/158))
+- *(healthcheck)* follow `SCHEDULE` when it runs less than daily, instead of reporting a weekly schedule as unhealthy ([#158](https://github.com/NikitaMGrimm/vault-mirror/pull/158))
+- report how many attachments `SKIP_ATTACHMENTS` skipped, without a warning on every run ([#158](https://github.com/NikitaMGrimm/vault-mirror/pull/158))
+- *(init)* keep the Enter pressed after `y` or `n` from answering the next question ([#159](https://github.com/NikitaMGrimm/vault-mirror/pull/159))
+- *(daemon)* show the next run in the configured time zone ([#158](https://github.com/NikitaMGrimm/vault-mirror/pull/158))
+
+### Performance
+
+- make the binary about 12% smaller ([#158](https://github.com/NikitaMGrimm/vault-mirror/pull/158))
 
 ## [0.9.5](https://github.com/NikitaMGrimm/vault-mirror/compare/v0.9.4...v0.9.5) - 2026-12-11
 
