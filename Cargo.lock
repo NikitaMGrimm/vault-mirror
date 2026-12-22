@@ -3633,6 +3633,7 @@ dependencies = [
  "anyhow",
  "base64",
  "bitwarden-crypto",
+ "bytes",
  "clap",
  "croner",
  "dialoguer",

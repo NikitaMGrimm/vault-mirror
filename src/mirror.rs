@@ -276,7 +276,7 @@ fn check_files(item: &Item, expected: &[Attachment]) -> Result<()> {
 /// Copies `from_item`'s attachments, with their content out of `files`, to
 /// `to`'s item, then deletes its attachments `old`, as this run last wrote
 /// it. The copies are uploaded and read back before `old` is deleted, so a
-/// failed upload leaves the files it was replacing. Returns the item as the
+/// failed upload leaves just the files it was replacing. Returns the item as the
 /// server then holds it, with the verified attachment evidence.
 async fn copy_attachments(
     (files, from_item): (&Snapshot<'_>, &Item),
@@ -284,7 +284,7 @@ async fn copy_attachments(
     old: &[String],
     mode: Mode,
 ) -> Result<(Item, CheckedFiles)> {
-    let mut copied = Vec::new();
+    let mut copied: Vec<(String, &str, [u8; 32])> = Vec::new();
     for attachment in &from_item.attachments {
         let data = files.attachment(&attachment.id).with_context(|| {
             format!(
@@ -292,11 +292,22 @@ async fn copy_attachments(
                 attachment.id, from_item.id
             )
         })?;
-        let id = to
+        let uploaded = to
             .account
             .upload_attachment(&to.scope, to_item, &attachment.file_name, &data)
             .await
-            .with_context(|| format!("uploading an attachment to item {}", to_item.id))?;
+            .with_context(|| format!("uploading an attachment to item {}", to_item.id));
+        let id = match uploaded {
+            Ok(id) => id,
+            Err(error) => {
+                // The next run cannot tell part of the files from ones someone
+                // added, and would stop. Without them it starts over.
+                for (id, ..) in &copied {
+                    let _ = to.account.delete_attachment(&to_item.id, id).await;
+                }
+                return Err(error);
+            }
+        };
         copied.push((
             id,
             attachment.file_name.as_str(),

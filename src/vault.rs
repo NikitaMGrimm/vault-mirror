@@ -332,7 +332,7 @@ impl Account {
         let scope_key = self.scope_key(scope)?;
         if let Scope::Organization(org) = scope {
             let list = |name: &str| sync_list(&sync, name);
-            self.check_organization_visible(org, &list("collections")?, &list("ciphers")?)
+            self.check_organization_visible(org, list("collections")?, list("ciphers")?)
                 .await?;
         }
         read_vault(&sync, scope, scope_key)
@@ -702,9 +702,9 @@ impl Account {
         Ok(data)
     }
 
-    /// Adds a file to `item` and returns the new attachment's id. A failed
-    /// upload leaves the attachment the server registered for it in place,
-    /// since the file may have arrived all the same.
+    /// Adds a file to `item` and returns the new attachment's id. When the
+    /// upload fails, the attachment the server registered for it is deleted
+    /// again: left without a file, it would stop every later backup.
     pub async fn upload_attachment(
         &self,
         scope: &Scope,
@@ -728,7 +728,7 @@ impl Account {
             .send_once(Method::POST, &path, Some(&body))
             .await?;
         let attachment_id = required_str(&slot, "attachmentId", "attachment upload")?;
-        match slot.get("fileUploadType").and_then(Value::as_u64) {
+        let uploaded = match slot.get("fileUploadType").and_then(Value::as_u64) {
             Some(1) => {
                 let url = required_str(&slot, "url", "attachment upload")?;
                 self.session.upload_azure(&url, blob).await
@@ -739,8 +739,17 @@ impl Account {
                     .upload_direct(&path, &encrypted_name, blob)
                     .await
             }
+        };
+        if let Err(error) = uploaded {
+            let left = match self.delete_attachment(&item.id, &attachment_id).await {
+                Ok(()) => "",
+                Err(_) => ", which may be left without a file",
+            };
+            return Err(anyhow::Error::from(error).context(format!(
+                "uploading attachment {attachment_id} of item {}{left}",
+                item.id
+            )));
         }
-        .with_context(|| format!("uploading attachment {attachment_id} of item {}", item.id))?;
         Ok(attachment_id)
     }
 
@@ -786,10 +795,10 @@ fn sorted(ids: &[String]) -> Vec<&String> {
 
 /// A list from a sync response. A missing list must not read as an empty
 /// vault, which would have every mirrored item deleted.
-fn sync_list(sync: &Value, name: &str) -> Result<Vec<Value>> {
+fn sync_list<'a>(sync: &'a Value, name: &str) -> Result<&'a [Value]> {
     sync.get(name)
         .and_then(Value::as_array)
-        .cloned()
+        .map(Vec::as_slice)
         .ok_or_else(|| anyhow!("the server's sync response has no {name} list"))
 }
 
@@ -809,7 +818,7 @@ fn check_folder_contents(profile: &Value, traits: &ServerTraits, sync: &Value) -
     }
     let mut ids = HashSet::new();
     for folder in sync_list(sync, "folders")? {
-        let id = required_str(&folder, "id", "folder")?;
+        let id = required_str(folder, "id", "folder")?;
         if !ids.insert(id.clone()) {
             bail!("the server lists folder {id} more than once");
         }
@@ -944,9 +953,9 @@ fn read_vault(sync: &Value, scope: &Scope, scope_key: &SymKey) -> Result<Vault> 
     match scope {
         Scope::Personal => {
             for folder in list("folders")? {
-                let name = required_str(&folder, "name", "folder")?;
+                let name = required_str(folder, "name", "folder")?;
                 vault.folders.push(Folder {
-                    id: required_str(&folder, "id", "folder")?,
+                    id: required_str(folder, "id", "folder")?,
                     name: (scope_key.decrypt_str(&name)).context("decrypting a folder name")?,
                     stamp: Some(encrypted_name_hash(&name)),
                 });
@@ -954,31 +963,31 @@ fn read_vault(sync: &Value, scope: &Scope, scope_key: &SymKey) -> Result<Vault> 
         }
         Scope::Organization(org) => {
             for collection in list("collections")? {
-                if organization_of(&collection, "a collection")? != Some(org) {
+                if organization_of(collection, "a collection")? != Some(org) {
                     continue;
                 }
                 vault.collections.push(Collection {
-                    id: required_str(&collection, "id", "collection")?,
+                    id: required_str(collection, "id", "collection")?,
                     name: scope_key
-                        .decrypt_str(&required_str(&collection, "name", "collection")?)
+                        .decrypt_str(&required_str(collection, "name", "collection")?)
                         .context("decrypting a collection name")?,
-                    external_id: optional_str(&collection, "externalId")?,
+                    external_id: optional_str(collection, "externalId")?,
                 });
             }
         }
     }
     for cipher in list("ciphers")? {
-        let id = required_str(&cipher, "id", "item")?;
-        if organization_of(&cipher, &format!("item {id}"))? != scope.organization_id() {
+        let id = required_str(cipher, "id", "item")?;
+        if organization_of(cipher, &format!("item {id}"))? != scope.organization_id() {
             if *scope == Scope::Personal {
                 vault
                     .folders_used_elsewhere
-                    .extend(optional_str(&cipher, "folderId")?);
+                    .extend(optional_str(cipher, "folderId")?);
             }
             continue;
         }
         let item =
-            decrypt_item(&cipher, scope_key).with_context(|| format!("decrypting item {id}"))?;
+            decrypt_item(cipher, scope_key).with_context(|| format!("decrypting item {id}"))?;
         vault.items.push(item);
     }
     Ok(vault)
@@ -1208,6 +1217,33 @@ pub(crate) mod tests {
                 .collect();
             json!({"ciphers": ciphers, "folders": [], "collections": []})
         }
+    }
+
+    #[tokio::test]
+    async fn an_attachment_whose_upload_failed_is_deleted_again() {
+        use crate::api::tests::{http_response, http_server};
+
+        let (url, requests) = http_server(vec![
+            http_response("200 OK", "", r#"{"access_token":"synthetic-token"}"#),
+            http_response("200 OK", "", r#"{"attachmentId":"a1","fileUploadType":0}"#),
+            http_response("500 Internal Server Error", "", ""),
+            http_response("200 OK", "", ""),
+        ]);
+        let key = SymKey::generate();
+        let item = decrypt_item(
+            &json!({"id": "i1", "type": 2, "name": key.encrypt_str("synthetic").unwrap()}),
+            &key,
+        )
+        .unwrap();
+        let error = account(&url, key)
+            .await
+            .upload_attachment(&Scope::Personal, &item, "file.txt", b"file")
+            .await
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("500"), "{error:#}");
+        let requests = requests.join().unwrap();
+        assert!(requests[2].starts_with("POST /api/ciphers/i1/attachment/a1 "));
+        assert!(requests[3].starts_with("DELETE /api/ciphers/i1/attachment/a1 "));
     }
 
     #[test]
@@ -1493,8 +1529,8 @@ pub(crate) mod tests {
                 "org-1",
                 inventory("c1"),
                 inventory("item-1"),
-                &collections.unwrap(),
-                &items.unwrap(),
+                collections.unwrap(),
+                items.unwrap(),
             );
             let read = read_vault(&sync, &org, &key).unwrap();
             let kept = (read.collections.len(), read.items.len());

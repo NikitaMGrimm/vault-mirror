@@ -4,6 +4,7 @@
 
 pub mod fixtures;
 pub mod provision;
+pub mod proxy;
 
 use std::sync::{LazyLock, Mutex};
 

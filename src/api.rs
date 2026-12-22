@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use bytes::Bytes;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
@@ -275,6 +276,32 @@ enum Retry {
     OnlyIfNotApplied,
 }
 
+/// Repeats `attempt` until it succeeds, fails in a way `retry` rules out, or
+/// has been tried often enough.
+async fn retrying<T>(retry: Retry, attempt: impl AsyncFn() -> Result<T>) -> Result<T> {
+    let mut tries = 1;
+    let mut rate_limited_for = Duration::ZERO;
+    loop {
+        let error = match attempt().await {
+            Ok(value) => return Ok(value),
+            Err(error) => error,
+        };
+        let retryable = match retry {
+            Retry::Safe => error.transient(),
+            Retry::OnlyIfNotApplied => error.not_applied(),
+        };
+        let delay = match retryable {
+            true => next_attempt(&error, tries, &mut rate_limited_for),
+            false => None,
+        };
+        let Some(delay) = delay else {
+            return Err(error);
+        };
+        tokio::time::sleep(delay).await;
+        tries += 1;
+    }
+}
+
 impl Session {
     pub async fn login(
         http: reqwest::Client,
@@ -328,61 +355,45 @@ impl Session {
     ) -> Result<Value> {
         let url = format!("{}{}", self.urls.api, path);
         let context = format!("{method} {path}");
-        let mut reauthenticated = false;
-        let mut attempt = 1;
-        let mut rate_limited_for = Duration::ZERO;
-        loop {
-            let token = self.token.read().await.clone();
-            let mut request = self.http.request(method.clone(), &url).bearer_auth(&token);
+        self.authorized(retry, async |token, secrets| {
+            let mut request = self.http.request(method.clone(), &url).bearer_auth(token);
             if let Some(body) = body {
                 request = request.json(body);
             }
+            send(request, &context, secrets).await
+        })
+        .await
+    }
+
+    /// Retries `attempt`, which gets the access token and the secrets it
+    /// sends. Access tokens are short-lived and a long attachment transfer
+    /// can outlive one, so a refused token is renewed once.
+    async fn authorized<T>(
+        &self,
+        retry: Retry,
+        attempt: impl AsyncFn(&str, &[&str]) -> Result<T>,
+    ) -> Result<T> {
+        let with_token = async || {
+            let token = self.token.read().await.clone();
             let secrets = [self.credentials.client_secret.as_str(), token.as_str()];
-            let error = match send(request, &context, &secrets).await {
-                Ok(value) => return Ok(value),
-                Err(error) => error,
-            };
-            if error.status() == Some(StatusCode::UNAUTHORIZED) && !reauthenticated {
-                // Access tokens are short-lived and a long attachment transfer can outlive one.
-                reauthenticated = true;
-                let (fresh, _) = request_token(&self.http, &self.urls, &self.credentials).await?;
-                *self.token.write().await = fresh;
-                continue;
-            }
-            let retryable = match retry {
-                Retry::Safe => error.transient(),
-                Retry::OnlyIfNotApplied => error.not_applied(),
-            };
-            let delay = match retryable {
-                true => next_attempt(&error, attempt, &mut rate_limited_for),
-                false => None,
-            };
-            let Some(delay) = delay else {
-                return Err(error);
-            };
-            tokio::time::sleep(delay).await;
-            attempt += 1;
+            retrying(retry, async || attempt(&token, &secrets).await).await
+        };
+        match with_token().await {
+            Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => {}
+            result => return result,
         }
+        let (fresh, _) = request_token(&self.http, &self.urls, &self.credentials).await?;
+        *self.token.write().await = fresh;
+        with_token().await
     }
 
     /// Downloads a file from a URL the server handed out. Those URLs carry
     /// their own authorization and may point at separate storage.
     pub async fn download(&self, url: &str) -> Result<Vec<u8>> {
-        let context = "downloading attachment".to_string();
-        let mut attempt = 1;
-        let mut rate_limited_for = Duration::ZERO;
-        loop {
-            let error = match self.download_once(url, &context).await {
-                Ok(bytes) => return Ok(bytes),
-                Err(error) if error.transient() => error,
-                Err(error) => return Err(error),
-            };
-            let Some(delay) = next_attempt(&error, attempt, &mut rate_limited_for) else {
-                return Err(error);
-            };
-            tokio::time::sleep(delay).await;
-            attempt += 1;
-        }
+        retrying(Retry::Safe, async || {
+            self.download_once(url, "downloading attachment").await
+        })
+        .await
     }
 
     async fn download_once(&self, url: &str, context: &str) -> Result<Vec<u8>> {
@@ -406,54 +417,62 @@ impl Session {
     /// Uploads an encrypted attachment through the API server itself.
     pub async fn upload_direct(&self, path: &str, file_name: &str, blob: Vec<u8>) -> Result<()> {
         let context = "uploading attachment";
-        let part = reqwest::multipart::Part::bytes(blob)
-            .file_name(file_name.to_string())
-            .mime_str("application/octet-stream")
-            .map_err(|source| transport(context, source))?;
-        let form = reqwest::multipart::Form::new().part("data", part);
-        let token = self.token.read().await.clone();
-        let request = self
-            .http
-            .post(format!("{}{}", self.urls.api, path))
-            .bearer_auth(&token)
-            .timeout(ATTACHMENT_TIMEOUT)
-            .multipart(form);
-        let secrets = [self.credentials.client_secret.as_str(), token.as_str()];
-        expect_success(request, context, &secrets).await
+        let url = format!("{}{}", self.urls.api, path);
+        let blob = Bytes::from(blob);
+        self.authorized(Retry::OnlyIfNotApplied, async |token, secrets| {
+            let part =
+                reqwest::multipart::Part::stream_with_length(blob.clone(), blob.len() as u64)
+                    .file_name(file_name.to_string())
+                    .mime_str("application/octet-stream")
+                    .map_err(|source| transport(context, source))?;
+            let request = self
+                .http
+                .post(&url)
+                .bearer_auth(token)
+                .timeout(ATTACHMENT_TIMEOUT)
+                .multipart(reqwest::multipart::Form::new().part("data", part));
+            expect_success(request, context, secrets).await
+        })
+        .await
     }
 
     /// Uploads an encrypted attachment straight to Azure blob storage, which
-    /// the Bitwarden cloud uses. `url` is the signed location the server issued.
+    /// the Bitwarden cloud uses. `url` is the signed location the server
+    /// issued. A repeat replaces the blob with the same content.
     pub async fn upload_azure(&self, url: &str, blob: Vec<u8>) -> Result<()> {
         let context = "uploading attachment to blob storage";
-        let mut request = self
-            .http
-            .put(url)
-            .timeout(ATTACHMENT_TIMEOUT)
-            .header("x-ms-blob-type", "BlockBlob")
-            .header(
-                "x-ms-date",
-                httpdate::fmt_http_date(std::time::SystemTime::now()),
-            );
+        let blob = Bytes::from(blob);
         // The signed URL names the storage API version it was issued for.
         let version = reqwest::Url::parse(url).ok().and_then(|parsed| {
             parsed
                 .query_pairs()
                 .find_map(|(key, value)| (key == "sv").then(|| value.into_owned()))
         });
-        if let Some(version) = version {
-            request = request.header("x-ms-version", version);
-        }
-        let response = request
-            .body(blob)
-            .send()
-            .await
-            .map_err(|source| transport(context, source))?;
-        if response.status().is_success() {
-            Ok(())
-        } else {
-            Err(storage_error(context, response))
-        }
+        retrying(Retry::Safe, async || {
+            let mut request = self
+                .http
+                .put(url)
+                .timeout(ATTACHMENT_TIMEOUT)
+                .header("x-ms-blob-type", "BlockBlob")
+                .header(
+                    "x-ms-date",
+                    httpdate::fmt_http_date(std::time::SystemTime::now()),
+                );
+            if let Some(version) = &version {
+                request = request.header("x-ms-version", version);
+            }
+            let response = request
+                .body(blob.clone())
+                .send()
+                .await
+                .map_err(|source| transport(context, source))?;
+            if response.status().is_success() {
+                Ok(())
+            } else {
+                Err(storage_error(context, response))
+            }
+        })
+        .await
     }
 }
 
@@ -654,24 +673,14 @@ async fn request_token(
         ("deviceIdentifier", credentials.device_id.as_str()),
         ("deviceName", "vault-mirror"),
     ];
-    let mut attempt = 1;
-    let mut rate_limited_for = Duration::ZERO;
-    let value = loop {
+    // A login request changes nothing, so every transient failure is retryable.
+    let value = retrying(Retry::Safe, async || {
         let request = http
             .post(format!("{}/connect/token", urls.identity))
             .form(&form);
-        let error = match send(request, context, &[&credentials.client_secret]).await {
-            Ok(value) => break value,
-            // A login request changes nothing, so every transient failure is retryable.
-            Err(error) if error.transient() => error,
-            Err(error) => return Err(error),
-        };
-        let Some(delay) = next_attempt(&error, attempt, &mut rate_limited_for) else {
-            return Err(error);
-        };
-        tokio::time::sleep(delay).await;
-        attempt += 1;
-    };
+        send(request, context, &[&credentials.client_secret]).await
+    })
+    .await?;
     let token = value
         .get("access_token")
         .and_then(Value::as_str)
@@ -703,10 +712,13 @@ fn login_kdf(value: &Value) -> LoginKdf {
 /// Asks the server for an account's key derivation settings. Used when the
 /// login response does not carry them.
 pub async fn prelogin(http: &reqwest::Client, urls: &ServerUrls, email: &str) -> Result<LoginKdf> {
-    let request = http
-        .post(format!("{}/accounts/prelogin", urls.identity))
-        .json(&json!({ "email": email }));
-    let value = send(request, "reading key derivation settings", &[]).await?;
+    let value = retrying(Retry::Safe, async || {
+        let request = http
+            .post(format!("{}/accounts/prelogin", urls.identity))
+            .json(&json!({ "email": email }));
+        send(request, "reading key derivation settings", &[]).await
+    })
+    .await?;
     Ok(login_kdf(&value))
 }
 
@@ -820,7 +832,7 @@ pub(crate) mod tests {
                         }
                     }
                 }
-                requests.push(String::from_utf8(request).unwrap());
+                requests.push(String::from_utf8_lossy(&request).into_owned());
                 let (headers, body) = response.split_once("\r\n\r\n").unwrap();
                 std::thread::sleep(header_delay);
                 if write!(stream, "{headers}\r\n\r\n").is_err() {
@@ -945,6 +957,39 @@ pub(crate) mod tests {
         assert_eq!(requests.len(), 8);
         for [first, second] in requests.as_chunks::<2>().0 {
             assert_eq!(first, second);
+        }
+    }
+
+    #[tokio::test]
+    async fn uploads_are_repeated_only_when_that_cannot_store_a_file_twice() {
+        let ok = || http_response("201 Created", "", "");
+        let limited = http_response("429 Too Many Requests", "Retry-After: 0\r\n", "");
+        let unavailable = || http_response("503 Service Unavailable", "Retry-After: 0\r\n", "");
+        for (azure, responses, succeeds, sent) in [
+            (true, vec![unavailable(), ok()], true, 2),
+            (false, vec![limited, ok()], true, 2),
+            (false, vec![unavailable(), ok()], false, 1),
+        ] {
+            let (origin, received) = http_server(responses);
+            let session = Session {
+                http: build_http_client(&ClientOptions::default()).unwrap(),
+                urls: ServerUrls::from_server(&origin).unwrap(),
+                credentials: test_credentials(),
+                token: RwLock::new("synthetic-token".into()),
+                login_kdf: None,
+            };
+            let blob = b"synthetic blob".to_vec();
+            let result = match azure {
+                true => session.upload_azure(&format!("{origin}/blob"), blob).await,
+                false => session.upload_direct("/file", "name", blob).await,
+            };
+            assert_eq!(result.is_ok(), succeeds, "{result:?}");
+            let requests = received.join().unwrap();
+            assert_eq!(requests.len(), sent);
+            for request in requests {
+                assert!(request.contains("synthetic blob"), "{request}");
+                assert!(!request.to_lowercase().contains("transfer-encoding"));
+            }
         }
     }
 
