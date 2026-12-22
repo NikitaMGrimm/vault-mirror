@@ -4,6 +4,16 @@ Notable changes for users. The format follows
 [Keep a Changelog](https://keepachangelog.com), and versions follow
 [Semantic Versioning](https://semver.org).
 
+## [0.9.6](https://github.com/NikitaMGrimm/vault-mirror/compare/v0.9.5...v0.9.6) - 2026-12-22
+
+### Added
+
+- *(init)* set up organizations by choosing them from a list ([#159](https://github.com/NikitaMGrimm/vault-mirror/pull/159))
+
+### Fixed
+
+- recover from failed attachment uploads and follow SCHEDULE in the health check ([#158](https://github.com/NikitaMGrimm/vault-mirror/pull/158))
+
 ## [0.9.5](https://github.com/NikitaMGrimm/vault-mirror/compare/v0.9.4...v0.9.5) - 2026-12-11
 
 ### Fixed
