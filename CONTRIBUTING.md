@@ -68,7 +68,7 @@ docker compose -f sandbox/compose.yaml --profile official down
 
 ### README demo
 
-On Linux, with VHS v0.12.1 and FFmpeg installed, the sandbox running, and the
+On Linux, with VHS v2.0.0 and FFmpeg installed, the sandbox running, and the
 release binary and example built, run:
 
 ```sh

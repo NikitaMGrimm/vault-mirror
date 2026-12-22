@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes Linux and macOS binaries, checksums, build provenance, a GitHub
+# Publishes Linux, macOS and Windows binaries, checksums, build provenance, a GitHub
 # release and a multi-architecture image for a version tag, then records the
 # README's demo. Release-plz calls
 # it after it tags a release; a pushed tag or a manual run with a tag does the
