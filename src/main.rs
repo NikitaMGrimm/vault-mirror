@@ -88,9 +88,9 @@ enum Command {
     },
     /// Exit successfully only if the last run succeeded recently. For container health checks.
     Healthcheck {
-        /// The oldest a successful run may be, in hours.
-        #[arg(long, default_value_t = 26)]
-        max_age_hours: u64,
+        /// The oldest a successful run may be, in hours. Without it, 26, or longer if SCHEDULE runs less than daily.
+        #[arg(long)]
+        max_age_hours: Option<u64>,
     },
 }
 
@@ -284,9 +284,9 @@ async fn daemon() -> Result<ExitCode> {
             () = async {
                 Console::status(
                     "Waiting",
-                    &format!("for the next run at {next:.0}"),
+                    &format!("for the next run at {}", next.strftime("%Y-%m-%d %H:%M %Z")),
                 );
-                let wait = next.duration_since(Timestamp::now())
+                let wait = next.timestamp().duration_since(Timestamp::now())
                     .try_into()
                     .unwrap_or(Duration::ZERO);
                 tokio::time::sleep(wait).await;
@@ -535,13 +535,35 @@ fn export_attachment(backup: &Snapshot<'_>, id: &str, directory: &Path) -> Resul
     Ok(())
 }
 
-fn healthcheck(max_age_hours: u64) -> Result<ExitCode> {
-    let max_age = Duration::from_secs(
-        max_age_hours
-            .checked_mul(3600)
-            .ok_or_else(|| anyhow!("--max-age-hours is too large"))?,
-    );
-    let backups = config::backups_dir(&settings(uses_backup_directory)?);
+/// The oldest a run may be when `healthcheck` is not told: 26 hours, or two
+/// hours past the run that SCHEDULE has due after it, if that is later.
+fn default_max_age(env: &HashMap<String, String>, status: &app::Status) -> Result<Duration> {
+    let daily = Duration::from_secs(26 * 3600);
+    let (Some(timetable), Ok(finished)) = (
+        config::schedule(env)
+            .map(|(schedule, zone)| Timetable::new(&schedule, zone.as_deref()))
+            .transpose()?,
+        // `health` reports a time it cannot read.
+        status.finished_at.parse::<Timestamp>(),
+    ) else {
+        return Ok(daily);
+    };
+    let gap = timetable
+        .next(finished)?
+        .timestamp()
+        .duration_since(finished);
+    Ok(daily.max(gap.unsigned_abs() + Duration::from_secs(2 * 3600)))
+}
+
+fn healthcheck(max_age_hours: Option<u64>) -> Result<ExitCode> {
+    let max_age = max_age_hours
+        .map(|hours| {
+            (hours.checked_mul(3600).map(Duration::from_secs))
+                .ok_or_else(|| anyhow!("--max-age-hours is too large"))
+        })
+        .transpose()?;
+    let env = settings(|name| uses_backup_directory(name) || matches!(name, "SCHEDULE" | "TZ"))?;
+    let backups = config::backups_dir(&env);
     let status = match app::read_status(&backups) {
         Ok(status) => status,
         Err(error)
@@ -556,6 +578,10 @@ fn healthcheck(max_age_hours: u64) -> Result<ExitCode> {
             return Ok(ExitCode::FAILURE);
         }
         Err(error) => return Err(error),
+    };
+    let max_age = match max_age {
+        Some(max_age) => max_age,
+        None => default_max_age(&env, &status)?,
     };
     match app::health(&status, max_age, OffsetDateTime::now_utc()) {
         Ok(()) => {
@@ -597,6 +623,28 @@ mod tests {
         let output = tempfile::tempdir().unwrap();
         assert!(export_attachment(&store.snapshot(&id), "file", output.path()).is_err());
         assert_eq!(fs::read_dir(output.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_run_is_stale_after_a_day_or_the_next_one_its_schedule_has_due() {
+        let status = app::Status {
+            finished_at: "2026-10-14T01:00:30Z".into(),
+            ..app::Status::default()
+        };
+        let hours = |schedule: Option<&str>| {
+            let env = schedule
+                .into_iter()
+                .flat_map(|schedule| [("SCHEDULE", schedule), ("TZ", "Europe/Berlin")])
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect();
+            default_max_age(&env, &status).unwrap().as_secs_f64() / 3600.0
+        };
+        assert_eq!(hours(None), 26.0);
+        assert_eq!(hours(Some("0 * * * *")), 26.0);
+        assert_eq!(hours(Some("0 3 * * *")), 26.0);
+        // That run was on a Wednesday at 03:00 in Berlin.
+        let weekly = hours(Some("0 3 * * WED"));
+        assert!((169.9..170.0).contains(&weekly), "{weekly}");
     }
 
     #[test]

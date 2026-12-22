@@ -112,8 +112,8 @@ Copy `backups/key.age` to your recovery location now, and try an
 
 ## Step 4: Check that it keeps working
 
-The container reports itself unhealthy when the last run failed or is more than
-26 hours old. To see its state:
+The container reports itself unhealthy when the last run failed or a scheduled
+run is overdue. To see its state:
 
 ```sh
 docker compose ps
