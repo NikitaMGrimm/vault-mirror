@@ -4,7 +4,10 @@
 //! public contract, so this layer knows endpoints and transport rules only;
 //! `vault` interprets the payloads.
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use bytes::Bytes;
 use reqwest::{Method, StatusCode};
@@ -373,18 +376,25 @@ impl Session {
         retry: Retry,
         attempt: impl AsyncFn(&str, &[&str]) -> Result<T>,
     ) -> Result<T> {
-        let with_token = async || {
-            let token = self.token.read().await.clone();
-            let secrets = [self.credentials.client_secret.as_str(), token.as_str()];
-            retrying(retry, async || attempt(&token, &secrets).await).await
-        };
-        match with_token().await {
-            Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => {}
-            result => return result,
-        }
-        let (fresh, _) = request_token(&self.http, &self.urls, &self.credentials).await?;
-        *self.token.write().await = fresh;
-        with_token().await
+        let renewed = AtomicBool::new(false);
+        // Renewing inside the attempt keeps one retry limit for the request.
+        retrying(retry, async || {
+            let with_token = async || {
+                let token = self.token.read().await.clone();
+                let secrets = [self.credentials.client_secret.as_str(), token.as_str()];
+                attempt(&token, &secrets).await
+            };
+            match with_token().await {
+                Err(error)
+                    if error.status() == Some(StatusCode::UNAUTHORIZED)
+                        && !renewed.swap(true, Ordering::Relaxed) => {}
+                result => return result,
+            }
+            let (fresh, _) = request_token(&self.http, &self.urls, &self.credentials).await?;
+            *self.token.write().await = fresh;
+            with_token().await
+        })
+        .await
     }
 
     /// Downloads a file from a URL the server handed out. Those URLs carry
@@ -990,6 +1000,31 @@ pub(crate) mod tests {
                 assert!(request.contains("synthetic blob"), "{request}");
                 assert!(!request.to_lowercase().contains("transfer-encoding"));
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_upload_renews_a_refused_token_once() {
+        let refused = || http_response("401 Unauthorized", "", "");
+        let renewed = || http_response("200 OK", "", r#"{"access_token":"renewed-token"}"#);
+        for (last, succeeds) in [
+            (http_response("201 Created", "", ""), true),
+            (refused(), false),
+        ] {
+            let (origin, received) = http_server(vec![refused(), renewed(), last]);
+            let session = Session {
+                http: build_http_client(&ClientOptions::default()).unwrap(),
+                urls: ServerUrls::from_server(&origin).unwrap(),
+                credentials: test_credentials(),
+                token: RwLock::new("expired-token".into()),
+                login_kdf: None,
+            };
+            let result = session.upload_direct("/file", "name", b"blob".to_vec());
+            assert_eq!(result.await.is_ok(), succeeds);
+            let requests = received.join().unwrap();
+            assert_eq!(requests.len(), 3);
+            assert!(requests[0].contains("Bearer expired-token"));
+            assert!(requests[2].contains("Bearer renewed-token"));
         }
     }
 

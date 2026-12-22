@@ -302,10 +302,19 @@ async fn copy_attachments(
             Err(error) => {
                 // The next run cannot tell part of the files from ones someone
                 // added, and would stop. Without them it starts over.
+                let mut left = Vec::new();
                 for (id, ..) in &copied {
-                    let _ = to.account.delete_attachment(&to_item.id, id).await;
+                    if to.account.delete_attachment(&to_item.id, id).await.is_err() {
+                        left.push(id);
+                    }
                 }
-                return Err(error);
+                return Err(match left.is_empty() {
+                    true => error,
+                    false => error.context(format!(
+                        "could not remove attachments {} copied before the failure",
+                        listed(&left)
+                    )),
+                });
             }
         };
         copied.push((
