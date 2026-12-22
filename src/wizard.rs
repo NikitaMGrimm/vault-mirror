@@ -621,7 +621,7 @@ mod tests {
             compose.contains(
                 "    read_only: true\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    volumes:\n"
             ),
-            "{compose}"
+            "the container keeps privileges"
         );
     }
 
