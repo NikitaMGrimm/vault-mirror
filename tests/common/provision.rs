@@ -142,13 +142,13 @@ pub struct OrganizationKeys {
     pub default_collection_name: String,
 }
 
-pub fn organization_keys(account: &TestAccount, name: &str) -> Result<OrganizationKeys> {
+pub fn organization_keys(account: &TestAccount) -> Result<OrganizationKeys> {
     let org_key = SymKey::generate();
     // The organization gets its own RSA key pair; only its shape matters to
     // the server, so one derived from a throwaway secret is enough here.
     let org_pair = MasterSecret::derive(
         "organization",
-        name,
+        &uuid::Uuid::new_v4().to_string(),
         &KdfParams::Pbkdf2 { iterations: 5000 },
     )?
     .new_account_keys()?;
@@ -166,7 +166,7 @@ pub async fn create_organization(
     name: &str,
 ) -> Result<String> {
     let urls = ServerUrls::from_server(&account.server)?;
-    let keys = organization_keys(account, name)?;
+    let keys = organization_keys(account)?;
     let created = post(
         http.post(format!("{}/organizations", urls.api))
             .bearer_auth(&account.access_token)
