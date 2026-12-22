@@ -156,7 +156,11 @@ async fn init_sets_up_the_chosen_organizations() -> Result<()> {
     assert!(above.contains("Personal vault"), "the menu's first entry");
     let family_position = 1 + usize::from(above.contains("Organization Other"));
     setup.press(&format!("{}{ENTER}", DOWN.repeat(family_position)))?;
-    setup.answer("Mirror the source into a second account?", ENTER)?;
+    // The Enter after `y` belongs to this question, not to the next one.
+    setup.answer(
+        "Mirror the source into a second account?",
+        &format!("y{ENTER}"),
+    )?;
     setup.log_in("the destination", &dest_owner)?;
 
     // The destination has no organization yet. One made now is found.

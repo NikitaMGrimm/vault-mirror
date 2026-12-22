@@ -89,10 +89,7 @@ pub async fn init(dir: &Path) -> Result<ExitCode> {
     let source = ask_vault(&theme, &mut env, "SOURCE", "the source", None).await?;
     let source_organization = source.organization.clone();
     written.extend(source.settings());
-    let mirror = Confirm::with_theme(&theme)
-        .with_prompt("Mirror the source into a second account?")
-        .default(true)
-        .interact()?;
+    let mirror = confirm(&theme, "Mirror the source into a second account?", true)?;
     if mirror {
         let place = match source_organization {
             Some(_) => "an organization that this account owns or administers",
@@ -201,6 +198,16 @@ fn next_steps(dir: &Path, check_failed: bool) -> String {
     )
 }
 
+/// Asks a yes or no question. It waits for Enter: a prompt that took `y`
+/// alone would leave the Enter pressed after it to answer the next question.
+fn confirm(theme: &ColorfulTheme, prompt: &str, default: bool) -> Result<bool> {
+    Ok(Confirm::with_theme(theme)
+        .with_prompt(prompt)
+        .default(default)
+        .wait_for_newline(true)
+        .interact()?)
+}
+
 /// Bitwarden's servers clear what members keep about an item for themselves
 /// when it is updated, so runs stop at the first update without permission.
 fn allow_metadata_loss(theme: &ColorfulTheme) -> Result<bool> {
@@ -210,10 +217,11 @@ fn allow_metadata_loss(theme: &ColorfulTheme) -> Result<bool> {
          for that, runs stop once a source item has changed. It affects nobody if you are\n\
          the only member and don't use these in the organization."
     );
-    Ok(Confirm::with_theme(theme)
-        .with_prompt("Allow updates that can erase members' folders, favorites and archive state?")
-        .default(false)
-        .interact()?)
+    confirm(
+        theme,
+        "Allow updates that can erase members' folders, favorites and archive state?",
+        false,
+    )
 }
 
 /// An account whose login worked, and the vault in it to use.
@@ -312,11 +320,7 @@ async fn ask_vault(
             }
             Err(error) => {
                 Console::error(&format!("{error:#}"));
-                let again = Confirm::with_theme(theme)
-                    .with_prompt("Try again?")
-                    .default(true)
-                    .interact()?;
-                if !again {
+                if !confirm(theme, "Try again?", true)? {
                     bail!("the login to {role} did not work");
                 }
             }
@@ -354,11 +358,7 @@ async fn choose_vault(
                 "this account has no other organization to copy into. Create one in its web \
                  vault, then look again",
             );
-            if !Confirm::with_theme(theme)
-                .with_prompt("Look again?")
-                .default(true)
-                .interact()?
-            {
+            if !confirm(theme, "Look again?", true)? {
                 bail!("{role} has no organization");
             }
             continue;
