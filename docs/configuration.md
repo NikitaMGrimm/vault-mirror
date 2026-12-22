@@ -108,6 +108,9 @@ Instead of `init`:
        entrypoint: ["/vault-mirror", "--env-file", "/run/vault-mirror.env"]
        command: daemon
        user: "$(id -u):$(id -g)"
+       read_only: true
+       cap_drop: [ALL]
+       security_opt: ["no-new-privileges:true"]
        volumes:
          - ./backups:/data
          - ./vault-mirror.env:/run/vault-mirror.env:ro
