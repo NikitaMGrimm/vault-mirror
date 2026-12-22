@@ -363,7 +363,10 @@ fn compose_file(dir: &Path, ca_cert: Option<&Path>) -> Result<String> {
              image: ghcr.io/nikitamgrimm/vault-mirror:{tag}\n    \
              entrypoint: [\"/vault-mirror\", \"--env-file\", \"/run/vault-mirror.env\"]\n    \
              command: daemon\n\
-         {user}\
+         {user}    \
+             read_only: true\n    \
+             cap_drop: [ALL]\n    \
+             security_opt: [\"no-new-privileges:true\"]\n\
          {environment}    \
              volumes:\n      \
                - ./backups:/data\n      \
@@ -607,6 +610,18 @@ mod tests {
         assert!(
             compose.contains("\n    stop_grace_period: 5m\n"),
             "missing stop grace period"
+        );
+    }
+
+    #[test]
+    fn the_compose_file_takes_away_what_the_container_does_not_need() {
+        let dir = tempfile::tempdir().unwrap();
+        let compose = compose_file(dir.path(), None).unwrap();
+        assert!(
+            compose.contains(
+                "    read_only: true\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    volumes:\n"
+            ),
+            "the container keeps privileges"
         );
     }
 

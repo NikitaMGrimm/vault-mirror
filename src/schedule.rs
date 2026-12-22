@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use anyhow::{Result, anyhow};
 use croner::Cron;
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
 /// A validated cron schedule, ready to be asked for run times.
 pub struct Timetable {
@@ -25,11 +25,10 @@ impl Timetable {
         Ok(Self { cron, zone })
     }
 
-    /// The first run strictly after `after`.
-    pub fn next(&self, after: Timestamp) -> Result<Timestamp> {
+    /// The first run strictly after `after`, in the schedule's time zone.
+    pub fn next(&self, after: Timestamp) -> Result<ZonedDateTime> {
         self.cron
             .find_next_occurrence(&after.to_zoned_datetime(self.zone.clone()), false)
-            .map(|next| next.timestamp())
             .map_err(|error| anyhow!("the cron schedule never runs again: {error}"))
     }
 }
@@ -46,26 +45,27 @@ mod tests {
             .timestamp()
     }
 
+    fn next(table: &Timetable, after: Timestamp) -> Timestamp {
+        table.next(after).unwrap().timestamp()
+    }
+
     #[test]
     fn cron_schedules_follow_the_configured_time_zone() {
         let utc_table = Timetable::new("0 3 * * *", None).unwrap();
         assert_eq!(
-            utc_table.next(utc(2026, 10, 14, 2, 0)).unwrap(),
+            next(&utc_table, utc(2026, 10, 14, 2, 0)),
             utc(2026, 10, 14, 3, 0)
         );
         assert_eq!(
-            utc_table.next(utc(2026, 10, 14, 3, 0)).unwrap(),
+            next(&utc_table, utc(2026, 10, 14, 3, 0)),
             utc(2026, 10, 15, 3, 0)
         );
 
         // 03:00 in Berlin is 01:00 UTC in summer and 02:00 UTC in winter.
         let berlin = Timetable::new("0 3 * * *", Some("Europe/Berlin")).unwrap();
+        assert_eq!(next(&berlin, utc(2026, 7, 1, 0, 0)), utc(2026, 7, 1, 1, 0));
         assert_eq!(
-            berlin.next(utc(2026, 7, 1, 0, 0)).unwrap(),
-            utc(2026, 7, 1, 1, 0)
-        );
-        assert_eq!(
-            berlin.next(utc(2026, 12, 1, 0, 0)).unwrap(),
+            next(&berlin, utc(2026, 12, 1, 0, 0)),
             utc(2026, 12, 1, 2, 0)
         );
     }

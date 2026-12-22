@@ -226,6 +226,12 @@ pub fn backups_dir(env: &HashMap<String, String>) -> PathBuf {
     )
 }
 
+/// `SCHEDULE` and the time zone it is read in, for `healthcheck` too.
+pub fn schedule(env: &HashMap<String, String>) -> Option<(String, Option<String>)> {
+    let env = Env(env);
+    Some((env.get("SCHEDULE")?, env.get("TZ")))
+}
+
 pub fn backup_passphrase(env: &HashMap<String, String>) -> Result<Option<String>> {
     Env(env).secret("BACKUP_PASSPHRASE")
 }

@@ -68,7 +68,7 @@ docker compose -f sandbox/compose.yaml --profile official down
 
 ### README demo
 
-On Linux, with VHS v0.12.1 and FFmpeg installed, the sandbox running, and the
+On Linux, with VHS v2.0.0 and FFmpeg installed, the sandbox running, and the
 release binary and example built, run:
 
 ```sh
@@ -126,8 +126,10 @@ here in the same pull request.
   than half of the copies.
 - Name the flag that allows a refused run once. The daemon takes no flags.
 - When the destination can't hold selected source content, fail the run.
-  `SKIP_ATTACHMENTS=true` explicitly excludes attachment synchronization,
-  with a warning. Backups still include every attachment.
+  `SKIP_ATTACHMENTS=true` explicitly excludes attachment synchronization, and
+  each run says how many it skipped. Backups still include every attachment.
+- Warn about what the user should look at, never about a setting that does what
+  they chose.
 
 ### Documentation
 

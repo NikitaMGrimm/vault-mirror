@@ -1,7 +1,10 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::*;
+use common::{
+    proxy::{Fault, Proxy},
+    *,
+};
 use vault_mirror::{
     mirror::{Filter, MirrorOptions},
     node::Node,
@@ -1052,8 +1055,7 @@ async fn a_destination_without_premium_takes_the_items_when_attachments_are_skip
         ),
         (2, 0)
     );
-    assert_eq!(first.warnings.len(), 1, "{:?}", first.warnings);
-    assert!(first.warnings[0].contains("SKIP_ATTACHMENTS"));
+    assert!(first.warnings.is_empty(), "{:?}", first.warnings);
     let mirrored = dest.load(&PERSONAL).await?;
     assert_eq!(mirrored.items.len(), 2);
     assert!(
@@ -1065,7 +1067,7 @@ async fn a_destination_without_premium_takes_the_items_when_attachments_are_skip
 
     let again = run(&source, &dest, &skipping()).await?;
     assert!(!again.changed);
-    assert_eq!(again.warnings.len(), 1);
+    assert!(again.warnings.is_empty(), "{:?}", again.warnings);
     let checked = check(&source, &dest, &skipping()).await?;
     assert_eq!(
         (
@@ -1261,6 +1263,49 @@ async fn an_interrupted_attachment_copy_is_repaired() -> Result<()> {
         assert_eq!(
             attachment_bytes(&dest, &mirrored, name, "file.txt").await?,
             b"new"
+        );
+    }
+    assert!(!run(&source, &dest, &options()).await?.changed);
+    Ok(())
+}
+
+/// A run that cannot upload the second of an item's files takes the first
+/// back out, so the next run copies both without being told to overwrite.
+#[tokio::test]
+async fn a_failed_upload_does_not_stop_the_next_run() -> Result<()> {
+    let Some(sandbox) = sandbox().await else {
+        return Ok(());
+    };
+    let source = sandbox
+        .open(&sandbox.register(&sandbox.source_url).await?)
+        .await?;
+    let mut dest_account = sandbox.register(&sandbox.dest_url).await?;
+    let proxy = Proxy::start(&dest_account.server, Fault::Refuse, 2, |request| {
+        request.starts_with("POST /api/ciphers/") && request.contains("/attachment/v2 ")
+    })?;
+    dest_account.server = proxy.url.clone();
+    let dest = sandbox.open(&dest_account).await?;
+    seed_extra(&source, 1).await?;
+    let vault = source.load(&PERSONAL).await?;
+    for name in ["one.txt", "two.txt"] {
+        let item = by_name(&vault, "Extra note 0");
+        source
+            .upload_attachment(&PERSONAL, item, name, name.as_bytes())
+            .await?;
+    }
+
+    let error = run(&source, &dest, &options()).await.unwrap_err();
+    assert!(format!("{error:#}").contains("500"), "{error:#}");
+    let left = dest.load(&PERSONAL).await?;
+    assert!(by_name(&left, "Extra note 0").attachments.is_empty());
+
+    let next = run(&source, &dest, &options()).await?;
+    assert_eq!(next.summary.attachments_copied, 2);
+    let mirrored = dest.load(&PERSONAL).await?;
+    for name in ["one.txt", "two.txt"] {
+        assert_eq!(
+            attachment_bytes(&dest, &mirrored, "Extra note 0", name).await?,
+            name.as_bytes()
         );
     }
     assert!(!run(&source, &dest, &options()).await?.changed);

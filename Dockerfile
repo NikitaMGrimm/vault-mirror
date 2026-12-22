@@ -24,6 +24,6 @@ COPY --from=build --chown=65532:65532 /data /data
 USER 65532:65532
 ENV VAULT_MIRROR_DEFAULT_BACKUPS_DIR=/data
 VOLUME /data
-# Reports unhealthy when the last run failed or is older than 26 hours.
+# Reports unhealthy when the last run failed or the next one is overdue.
 HEALTHCHECK --interval=5m --timeout=10s --start-period=26h CMD ["/vault-mirror", "healthcheck"]
 ENTRYPOINT ["/vault-mirror"]
