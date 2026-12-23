@@ -17,7 +17,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  BW_VERSION: "2026.9.1"
 
 jobs:
   # Decides whether anything but documentation changed. The other jobs skip
@@ -94,7 +93,9 @@ jobs:
         with:
           node-version: 22
       # The official CLI checks that backups import into Bitwarden's own client.
-      - run: npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/bw" "@bitwarden/cli@$BW_VERSION"
+      - run: |
+          install -D src/bitwarden-cli/package.json "$RUNNER_TEMP/bw/package.json"
+          npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/bw"
       - run: sandbox/up.sh
       - run: cargo test --locked
         env:
@@ -127,7 +128,8 @@ jobs:
         with:
           node-version: 22
       - run: |
-          npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/bw" "@bitwarden/cli@$BW_VERSION"
+          install -D src/bitwarden-cli/package.json "$RUNNER_TEMP/bw/package.json"
+          npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/bw"
           echo "VAULT_MIRROR_BW=$RUNNER_TEMP/bw/node_modules/.bin/bw" >> "$GITHUB_ENV"
       - run: sandbox/up.sh --official
       - name: Bitwarden's server as the source

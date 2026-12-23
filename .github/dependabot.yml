@@ -21,6 +21,12 @@ updates:
     schedule:
       interval: weekly
     labels: [dependencies]
+  # The Bitwarden CLI release vault-mirror reports to servers and CI tests with.
+  - package-ecosystem: npm
+    directory: /src/bitwarden-cli
+    schedule:
+      interval: monthly
+    labels: [dependencies]
   - package-ecosystem: docker-compose
     directory: /sandbox
     schedule:

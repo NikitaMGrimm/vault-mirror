@@ -1,7 +1,8 @@
 name: Dependabot
 
 # Turns on auto-merge for patch and minor updates, so they merge once the
-# required checks pass. Major updates wait for the maintainer.
+# required checks pass. Major updates wait for the maintainer, and so does the
+# Bitwarden CLI: its version tells servers what vault-mirror can handle.
 #
 # A merge made this way comes from the workflow token, which starts no
 # workflows on main; the next other push runs them.
@@ -20,7 +21,9 @@ jobs:
     steps:
       - id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-      - if: steps.metadata.outputs.update-type != 'version-update:semver-major'
+      - if: >-
+          steps.metadata.outputs.update-type != 'version-update:semver-major' &&
+          steps.metadata.outputs.dependency-names != '@bitwarden/cli'
         run: gh pr merge --auto --squash "$PR"
         env:
           PR: ${{ github.event.pull_request.html_url }}
