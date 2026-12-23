@@ -8,7 +8,7 @@ Notable changes for users. The format follows
 
 ### Fixed
 
-- *(api)* report the current Bitwarden client version, so servers don't hide newer item types ([#162](https://github.com/NikitaMGrimm/vault-mirror/pull/162))
+- *(api)* report the current Bitwarden client version, 2026.11.2, because servers can hide newer item types from older clients ([#162](https://github.com/NikitaMGrimm/vault-mirror/pull/162))
 
 ## [0.9.6](https://github.com/NikitaMGrimm/vault-mirror/compare/v0.9.5...v0.9.6) - 2026-12-22
 
