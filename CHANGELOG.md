@@ -4,6 +4,12 @@ Notable changes for users. The format follows
 [Keep a Changelog](https://keepachangelog.com), and versions follow
 [Semantic Versioning](https://semver.org).
 
+## [0.9.7](https://github.com/NikitaMGrimm/vault-mirror/compare/v0.9.6...v0.9.7) - 2026-12-23
+
+### Fixed
+
+- *(api)* report the current Bitwarden client version, 2026.11.2, because servers can hide newer item types from older clients ([#162](https://github.com/NikitaMGrimm/vault-mirror/pull/162))
+
 ## [0.9.6](https://github.com/NikitaMGrimm/vault-mirror/compare/v0.9.5...v0.9.6) - 2026-12-22
 
 ### Added
