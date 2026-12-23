@@ -14,9 +14,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
 
-/// Sent as `Bitwarden-Client-Version`. Servers hide newer item types from
-/// clients that report an old version, so this has to track current releases.
-const CLIENT_VERSION: &str = "2026.10.1";
+/// The Bitwarden CLI release this tool stands in for. Dependabot proposes newer
+/// ones, and CI tests with the same release.
+const CLI_PACKAGE: &str = include_str!("bitwarden-cli/package.json");
 
 /// The Linux CLI device type, the client this tool stands in for.
 const DEVICE_TYPE: &str = "25";
@@ -222,6 +222,19 @@ impl Default for ClientOptions {
     }
 }
 
+/// Sent as `Bitwarden-Client-Version`. Servers hide newer item types from
+/// clients that report an old version, so this has to track current releases.
+/// They can also send a newer client data that an older one would damage by
+/// saving it back, so check the server's `PamPartialCipherMinimumVersion` and
+/// its like before raising it.
+fn client_version() -> String {
+    let package: Value = serde_json::from_str(CLI_PACKAGE).expect("package.json is valid");
+    package["dependencies"]["@bitwarden/cli"]
+        .as_str()
+        .expect("package.json names the Bitwarden CLI's version")
+        .to_string()
+}
+
 pub fn build_http_client(options: &ClientOptions) -> Result<reqwest::Client> {
     // Idempotent; the first caller in the process installs the provider.
     // rustls deprecates ring for lacking post-quantum key exchange; its
@@ -235,7 +248,7 @@ pub fn build_http_client(options: &ClientOptions) -> Result<reqwest::Client> {
         }
     };
     header("bitwarden-client-name", "cli");
-    header("bitwarden-client-version", CLIENT_VERSION);
+    header("bitwarden-client-version", &client_version());
     header("device-type", DEVICE_TYPE);
     let mut builder = reqwest::Client::builder()
         .user_agent(concat!("vault-mirror/", env!("CARGO_PKG_VERSION")))
@@ -1230,6 +1243,17 @@ pub(crate) mod tests {
         let camel = json!({"kdf": 0, "kdfIterations": 600000, "kdfMemory": null});
         assert_eq!(login_kdf(&camel), Some((0, 600000, None, None)));
         assert_eq!(login_kdf(&json!({"access_token": "x"})), None);
+    }
+
+    #[test]
+    fn the_reported_client_version_is_an_exact_release() {
+        let version = client_version();
+        let numbers: Vec<&str> = version.split('.').collect();
+        assert_eq!(numbers.len(), 3, "{version}");
+        assert!(
+            numbers.iter().all(|number| number.parse::<u32>().is_ok()),
+            "{version}"
+        );
     }
 
     #[test]
