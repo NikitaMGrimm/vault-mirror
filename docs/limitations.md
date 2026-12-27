@@ -7,8 +7,11 @@
 Either side can be any of these:
 
 - Bitwarden's cloud, US or EU
-- Bitwarden's self-hosted server (tested with 2026.10)
-- Vaultwarden (tested with 1.37)
+- Bitwarden's self-hosted server
+- Vaultwarden
+
+See the [sandbox Compose file](../sandbox/compose.yaml) for the exact versions
+of Bitwarden Lite and Vaultwarden used in tests.
 
 ## Accounts
 

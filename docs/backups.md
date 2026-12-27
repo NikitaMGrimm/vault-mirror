@@ -52,57 +52,50 @@ the active `source` or `dest` directory. Then resume runs.
 
 ## Restore with vault-mirror
 
-Stop the daemon first, so no run changes the vaults while you recover:
+Stop the daemon first with `docker compose stop vault-mirror` or Ctrl-C in
+the terminal running the native daemon.
 
-```sh
-docker compose stop vault-mirror
-```
+Listing snapshots needs only `BACKUPS_DIR`. Exporting also needs
+`BACKUP_PASSPHRASE` or `BACKUP_PASSPHRASE_FILE`. Neither command needs access to
+the servers.
 
-List the snapshots of the source, or of the destination with `--from dest`:
+These commands list the source snapshots and export the newest one.
+To recover a different snapshot, add `--snapshot ID` to `export`. For the
+destination, add `--from dest` to **both** commands. Destination snapshots
+show the vault before a run changes it.
+
+The output directory must be new. It will contain **unencrypted vault data**.
+
+**Docker Compose** writes to `backups/recovered` on the host. Pause anything
+that copies or syncs the backup directory before exporting.
 
 ```sh
 docker compose run --rm vault-mirror snapshots
-```
-
-Export the newest snapshot and its attachments, unencrypted. With the generated
-Compose file, this writes to `backups/recovered` on the host. Pause anything
-that copies or syncs the backup directory before exporting:
-
-```sh
 docker compose run --rm vault-mirror export --output /data/recovered
 ```
 
-Import `backups/recovered/export.json` into an empty vault with any Bitwarden
-client, then attach the files from `attachments/<attachment id>/attachment`
-to their items. Each entry in `vaultMirror.attachments` in `export.json` gives
-the attachment id, item id and original file name. Use that name when you
-attach the file again.
-Delete `backups/recovered` when done, before resuming backup copies or syncs.
-Bitwarden imports do not restore the time a password last changed.
-
-The export leaves out the hidden `vault-mirror` fields, so imported items are
-not copies. To rebuild a lost destination, mirror into an empty one instead.
-
-Snapshots record the vault before a run changes it. A destination snapshot can
-therefore be older than the current mirror. Choose the snapshot you want to
-recover before importing it.
-
-| Option | Effect |
-| --- | --- |
-| `--from dest` | Read the destination's snapshots. |
-| `--snapshot ID` | Use this snapshot instead of the newest. |
-
-Listing snapshots needs only `BACKUPS_DIR`. Exporting also needs
-`BACKUP_PASSPHRASE` or `BACKUP_PASSPHRASE_FILE`; neither command needs access to
-the servers. Without Docker, use a path on your own machine for the output:
+**Without Docker**, export to `recovered` in your working directory.
 
 ```sh
 vault-mirror --env-file vault-mirror.env snapshots
 vault-mirror --env-file vault-mirror.env export --output ./recovered
 ```
 
-The native export writes to `recovered` in your working directory. This output
-also contains unencrypted vault data; delete it when done.
+If you're just testing the export, check the item and attachment counts on
+the `Finished` line. Skip the import and delete the output directory.
+
+To restore, import `export.json` from the output directory into an empty vault
+with any Bitwarden client. Attach the files from
+`attachments/<attachment id>/attachment` to their items. Each entry in
+`vaultMirror.attachments` in `export.json` gives the attachment id, item id
+and original file name. Use that name when you attach the file again.
+Bitwarden imports do not restore the time a password last changed.
+
+The export leaves out the hidden `vault-mirror` fields, so imported items are
+not copies. To rebuild a lost destination, mirror into an empty one instead.
+
+After importing, delete the output directory. Resume backup copies or syncs
+only after you delete the unencrypted files.
 
 If you restored into the same source account, the imported items have new ids.
 The next run can stop because it would replace more than half of the old copies.
@@ -113,8 +106,11 @@ docker compose run --rm vault-mirror check --allow-mass-delete
 docker compose run --rm vault-mirror run --allow-mass-delete
 ```
 
-The flag applies to that run only. When you're done, start the daemon again with
-`docker compose up -d`.
+The flag applies to that run only. Without Docker, replace
+`docker compose run --rm vault-mirror` with `vault-mirror --env-file vault-mirror.env`.
+
+When you're done, restart the daemon with `docker compose up -d` or
+`vault-mirror --env-file vault-mirror.env daemon`.
 
 ## An attachment without a file
 
