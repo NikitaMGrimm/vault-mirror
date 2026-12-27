@@ -2008,6 +2008,37 @@ fn a_clone_of_a_pending_copy_with_its_own_attachment_is_left_alone() {
 }
 
 #[test]
+fn updates_and_duplicate_deletes_follow_source_order_after_stale_deletes() {
+    let mut source = numbered(3);
+    let mut dest = mirrored(&source, Mode::Personal);
+    dest.items.reverse();
+    for index in [0, 2] {
+        dest.items.push(Item {
+            id: format!("duplicate-{index}"),
+            ..dest.items[index].clone()
+        });
+    }
+    source.items[1] = login("new", "New", "pw");
+    for index in [0, 2] {
+        source.items[index].archived = true;
+    }
+
+    let plan = plan(&source, &dest, Mode::Personal);
+    assert_eq!(plan.creates, [1]);
+    let updates: Vec<_> = plan.updates.iter().map(|u| (u.entry, u.dest)).collect();
+    assert_eq!(updates, [(0, 2), (2, 0)]);
+    let deletes: Vec<_> = plan.deletes.iter().map(|d| (d.dest, d.reason)).collect();
+    assert_eq!(
+        deletes,
+        [
+            (1, DeleteReason::Stale),
+            (4, DeleteReason::Duplicate),
+            (3, DeleteReason::Duplicate),
+        ]
+    );
+}
+
+#[test]
 fn only_complete_copies_of_one_source_version_count_as_duplicates() {
     let mut source = vault(vec![login("s1", "One", "pw1")]);
     let second = |dest: &Vault, item: Item| {

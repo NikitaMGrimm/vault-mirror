@@ -176,6 +176,12 @@ impl Marker {
         ]))
     }
 
+    fn same_source_version(&self, other: &Self) -> bool {
+        self.content == other.content
+            && self.archived == other.archived
+            && self.source_files == other.source_files
+    }
+
     fn files_pending(&self) -> bool {
         self.dest_files == FileHash::Unknown
     }
@@ -928,7 +934,7 @@ pub fn plan(
     // Each destination item that claims to be a copy, by the entry it copies,
     // with its own marker, if any. An original named only by the source
     // item's marker has none.
-    let mut claims: BTreeMap<usize, Vec<(usize, Option<Marker>)>> = BTreeMap::new();
+    let mut claims = vec![Vec::new(); plan.entries.len()];
     for (index, item) in dest.items.iter().enumerate() {
         // The trash is left to the server, which empties it on its own
         // schedule. Until then whoever put an item there, a run included, can
@@ -940,15 +946,15 @@ pub fn plan(
         if marker.is_some() {
             plan.tracked_before += 1;
         }
+        // Prefer a live source named by the item's own marker. Even on
+        // a reverse link, keep that marker for edits and chronology.
         let entry = marker
             .as_ref()
-            .and_then(|marker| entry_by_source_id.get(marker.source_id.as_str()));
-        match (entry, entry_by_link.get(&item.id)) {
-            (Some(&entry), _) => claims.entry(entry).or_default().push((index, marker)),
-            // A reverse link pairs the item; its own marker still records
-            // destination edits and chronology even if its source is gone.
-            (None, Some(&entry)) => claims.entry(entry).or_default().push((index, marker)),
-            (None, None) => match &marker {
+            .and_then(|marker| entry_by_source_id.get(marker.source_id.as_str()))
+            .or_else(|| entry_by_link.get(&item.id));
+        match entry {
+            Some(&entry) => claims[entry].push((index, marker)),
+            None => match &marker {
                 Some(marker) => {
                     let known = match history_by_source_id.get(marker.source_id.as_str()) {
                         Some(source) => {
@@ -983,10 +989,13 @@ pub fn plan(
     // record the same source content, attachments and archive state. Any
     // other, such as a clone someone edited, is left alone, and so is an
     // original.
-    let mut dest_by_entry: HashMap<usize, (usize, Option<Marker>)> = HashMap::new();
-    for (entry, mut candidates) in claims {
+    for (entry_index, mut candidates) in claims.into_iter().enumerate() {
+        if candidates.is_empty() {
+            plan.creates.push(entry_index);
+            continue;
+        }
         let complete = |index: usize, own: Option<&Marker>| {
-            let baseline = known(entry, index, own);
+            let baseline = known(entry_index, index, own);
             let item = &dest.items[index];
             as_left(index, own)
                 && Some(dest_places.content(item)) == baseline.content
@@ -1001,14 +1010,13 @@ pub fn plan(
                             .is_none_or(|archived| archived == own.archived)
                 })
         };
-        let current = &plan.entries[entry].marker;
+        let current = &plan.entries[entry_index].marker;
         let chosen = (candidates.iter())
             .position(|(index, own)| {
                 complete(*index, own.as_ref())
-                    && own.as_ref().is_some_and(|own| {
-                        (&own.content, own.archived, &own.source_files)
-                            == (&current.content, current.archived, &current.source_files)
-                    })
+                    && own
+                        .as_ref()
+                        .is_some_and(|own| own.same_source_version(current))
             })
             .or_else(|| {
                 candidates
@@ -1017,20 +1025,20 @@ pub fn plan(
             })
             .or_else(|| {
                 candidates.iter().position(|(index, own)| {
-                    let known = known(entry, *index, own.as_ref());
+                    let known = known(entry_index, *index, own.as_ref());
                     Some(dest_places.content(&dest.items[*index])) == known.content
                         && known.files != Files::Changed
                 })
             })
             .unwrap_or(0);
-        let copy = candidates.remove(chosen);
-        let kept = copy.1.as_ref().filter(|kept| complete(copy.0, Some(kept)));
+        let (dest_index, own) = candidates.remove(chosen);
+        let kept = own.as_ref().filter(|kept| complete(dest_index, Some(kept)));
         for (index, own) in candidates {
             let redundant = complete(index, own.as_ref())
-                && own.as_ref().zip(kept).is_some_and(|(own, kept)| {
-                    (&own.content, own.archived, &own.source_files)
-                        == (&kept.content, kept.archived, &kept.source_files)
-                });
+                && own
+                    .as_ref()
+                    .zip(kept)
+                    .is_some_and(|(own, kept)| own.same_source_version(kept));
             if redundant {
                 plan.deletes.push(Delete {
                     dest: index,
@@ -1043,24 +1051,15 @@ pub fn plan(
                 plan.untracked += 1;
             }
         }
-        dest_by_entry.insert(entry, copy);
-    }
-    plan.reversed = dest_by_entry
-        .values()
-        .filter(|(index, _)| marker_of(&dest.items[*index], pair).is_none())
-        .count();
 
-    for entry_index in 0..links.len() {
-        let Some((dest_index, own)) = dest_by_entry.get(&entry_index) else {
-            plan.creates.push(entry_index);
-            continue;
-        };
         let source_item = &source.items[plan.entries[entry_index].source];
-        let dest_item = &dest.items[*dest_index];
-        let known = known(entry_index, *dest_index, own.as_ref());
+        let dest_item = &dest.items[dest_index];
+        let known = known(entry_index, dest_index, own.as_ref());
         let entry = &mut plan.entries[entry_index];
         if let Some(own) = own {
             entry.order_floor = entry.order_floor.max(own.history.generation());
+        } else {
+            plan.reversed += 1;
         }
         // The marker alone is not trusted: a destination item edited by hand
         // still carries the old marker.
@@ -1100,7 +1099,7 @@ pub fn plan(
         if write_content || sync_attachments || set_archived.is_some() {
             plan.updates.push(Update {
                 entry: entry_index,
-                dest: *dest_index,
+                dest: dest_index,
                 write_content,
                 sync_attachments,
                 set_archived,
