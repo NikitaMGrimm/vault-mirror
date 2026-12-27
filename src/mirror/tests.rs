@@ -1005,6 +1005,67 @@ mod visibility {
     }
 
     #[tokio::test]
+    async fn a_late_edit_stops_the_whole_deletion_batch() {
+        let server = Server::start(&[true]);
+        let (source, dest) = server.accounts().await;
+        {
+            // Two obsolete copies and two live ones keep the run within the deletion limit.
+            let mut state = server.state.lock().unwrap();
+            let copies = state.dest["ciphers"].as_array_mut().unwrap();
+            let mut second = copies[0].clone();
+            second["id"] = json!("second-passport");
+            copies.insert(1, second);
+        }
+        let (dir, keys) = &*BACKUPS;
+        let store = Store::new(dir.path(), &uuid::Uuid::new_v4().to_string(), keys);
+        let (_, source_read) = backup(&source, &Scope::Personal, &store, &backup_options(), &Quiet)
+            .await
+            .unwrap();
+        let (_, dest_read) = backup(&dest, &Scope::Personal, &store, &backup_options(), &Quiet)
+            .await
+            .unwrap();
+
+        // Only the revision changed, so comparing mirrored content alone would miss it.
+        server.state.lock().unwrap().dest["ciphers"][1]["revisionDate"] =
+            json!("2026-10-16T13:00:00.000Z");
+        let error = mirror(
+            &endpoint(&source),
+            &endpoint(&dest),
+            &source_read,
+            &dest_read,
+            &MirrorOptions::default(),
+            &FolderReceipts::new(dir.path()),
+            &Quiet,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.planned.unwrap().items_deleted, 2);
+        assert_eq!(error.stage, "deleting obsolete items");
+        assert!(
+            error
+                .source
+                .to_string()
+                .contains("second-passport changed during the run")
+        );
+        assert_eq!(error.writes, DestinationWrites::NotStarted);
+        assert_eq!(server.state.lock().unwrap().delete_attempts, 0);
+
+        // Once the user trashes the edited copy, only the first copy remains to delete.
+        server.state.lock().unwrap().dest["ciphers"][1]["deletedDate"] =
+            json!("2026-10-16T14:00:00.000Z");
+        let next = evaluate(&source, &dest, &source_read, &store, true)
+            .await
+            .unwrap();
+        assert_eq!(next.summary.items_deleted, 1);
+        assert!(next.changed);
+        let again = evaluate(&source, &dest, &source_read, &store, true)
+            .await
+            .unwrap();
+        assert!(!again.changed);
+        assert_eq!(server.state.lock().unwrap().delete_attempts, 1);
+    }
+
+    #[tokio::test]
     async fn enabled_read_allows_a_genuine_deletion_for_run_and_check() {
         for run in [false, true] {
             let server = Server::start(&[true, true]);
