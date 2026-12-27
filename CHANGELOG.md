@@ -4,6 +4,17 @@ Notable changes for users. The format follows
 [Keep a Changelog](https://keepachangelog.com), and versions follow
 [Semantic Versioning](https://semver.org).
 
+## [0.9.8](https://github.com/NikitaMGrimm/vault-mirror/compare/v0.9.7...v0.9.8) - 2026-12-27
+
+### Fixed
+
+- explain how to skip attachments on a free Bitwarden account ([#173](https://github.com/NikitaMGrimm/vault-mirror/pull/173))
+- *(check)* catch unusable backup keys and invalid schedules before login ([#172](https://github.com/NikitaMGrimm/vault-mirror/pull/172))
+
+### Performance
+
+- *(backup)* sync reused attachments together before publishing a snapshot ([#171](https://github.com/NikitaMGrimm/vault-mirror/pull/171))
+
 ## [0.9.7](https://github.com/NikitaMGrimm/vault-mirror/compare/v0.9.6...v0.9.7) - 2026-12-23
 
 ### Fixed
