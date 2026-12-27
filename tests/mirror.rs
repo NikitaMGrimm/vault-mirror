@@ -1015,11 +1015,14 @@ async fn a_destination_without_premium_gets_no_partial_copy() -> Result<()> {
     dest.premium = false;
 
     let error = run(&source, &dest, &options()).await.unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains("no premium subscription"), "{message}");
+    assert!(message.contains("4 attachments"), "{message}");
+    assert!(message.contains("SKIP_ATTACHMENTS=true"), "{message}");
     assert!(
-        format!("{error:#}").contains("no premium subscription"),
-        "{error:#}"
+        message.contains("Backups still include all attachments"),
+        "{message}"
     );
-    assert!(format!("{error:#}").contains("4 attachments"), "{error:#}");
     assert!(dest.load(&PERSONAL).await?.items.is_empty());
     Ok(())
 }

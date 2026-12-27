@@ -505,8 +505,9 @@ fn check_dest_holds(
     let files = plan.summary(source).attachments_copied;
     if mode == Mode::Personal && !premium && files > 0 {
         bail!(
-            "the destination account has no premium subscription, which Bitwarden requires for \
-             attachments, so the run cannot copy {}",
+            "the destination account has no premium subscription, so Bitwarden won't accept {}. \
+             To mirror items without syncing attachments, set SKIP_ATTACHMENTS=true. \
+             Backups still include all attachments, and copies keep the ones they have",
             count(files, "attachment")
         );
     }
