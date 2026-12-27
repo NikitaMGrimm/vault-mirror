@@ -453,15 +453,8 @@ impl SnapshotWriter<'_> {
     pub fn reuse_attachment(&self, from: &Snapshot<'_>, attachment_id: &str) -> Result<bool> {
         let stored = attachment_path(&from.directory, attachment_id)?;
         let path = attachment_path(self.temp.path(), attachment_id)?;
-        if from
-            .copy_attachment(attachment_id, &mut io::sink())
-            .is_err()
-            || fs::hard_link(&stored, &path).is_err()
-        {
-            return Ok(false);
-        }
-        sync_dir(&self.temp.path().join(ATTACHMENTS_DIR))?;
-        Ok(true)
+        Ok(from.copy_attachment(attachment_id, &mut io::sink()).is_ok()
+            && fs::hard_link(stored, path).is_ok())
     }
 
     /// Writes `document` and moves the snapshot into place. Returns its id.
@@ -470,8 +463,10 @@ impl SnapshotWriter<'_> {
             .store
             .keys
             .encrypt(&serde_json::to_vec_pretty(document)?)?;
+        // Make all reused links durable together. Writing the document then
+        // syncs the snapshot directory before the rename.
+        sync_dir(&self.temp.path().join(ATTACHMENTS_DIR))?;
         write_private(&self.temp.path().join(DOCUMENT_FILE), &data)?;
-        sync_dir(self.temp.path())?;
         let base = (self.now.to_offset(UtcOffset::UTC))
             .format(ID_TIME)
             .context("formatting the snapshot id")?;
@@ -959,5 +954,26 @@ mod tests {
         // The newest stays however old it is.
         assert_eq!(store.prune(30, now + Duration::days(400)).unwrap(), 3);
         assert_eq!(store.list().unwrap(), made[5..]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_attachment_directory_sync_keeps_the_previous_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = Keys::open(dir.path(), "p").unwrap();
+        let store = Store::new(dir.path(), "source", &keys);
+        let now = datetime!(2026-10-14 00:00 UTC);
+        let first = write(&store, now, "a", &[("att-1", b"kept")]);
+        let writer = store.begin(now).unwrap();
+        assert!(
+            writer
+                .reuse_attachment(&store.snapshot(&first), "att-1")
+                .unwrap()
+        );
+        fs::remove_dir_all(writer.temp.path().join(ATTACHMENTS_DIR)).unwrap();
+
+        assert!(writer.finish(&document("b", &["att-1"])).is_err());
+        assert_eq!(store.list().unwrap(), [first.as_str()]);
+        assert_eq!(store.snapshot(&first).attachment("att-1").unwrap(), b"kept");
     }
 }
