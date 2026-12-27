@@ -266,12 +266,19 @@ async fn run(args: RunArgs) -> Result<ExitCode> {
     })
 }
 
-async fn daemon() -> Result<ExitCode> {
-    let config = config()?;
-    let schedule = (config.schedule.as_deref())
-        .ok_or_else(|| anyhow!("configuration: the daemon needs SCHEDULE, a cron expression"))?;
+fn timetable(config: &Config) -> Result<Option<Timetable>> {
+    let Some(schedule) = config.schedule.as_deref() else {
+        return Ok(None);
+    };
     let timetable = Timetable::new(schedule, config.timezone.as_deref())?;
     timetable.next(Timestamp::now())?;
+    Ok(Some(timetable))
+}
+
+async fn daemon() -> Result<ExitCode> {
+    let config = config()?;
+    let timetable = timetable(&config)?
+        .ok_or_else(|| anyhow!("configuration: the daemon needs SCHEDULE, a cron expression"))?;
     let mut stop = Stop::new()?;
     loop {
         // A run in progress is finished, not interrupted. A stop request that
@@ -365,6 +372,8 @@ fn describe_vault(vault: &vault_mirror::vault::Vault) -> String {
 /// `init` has reported the logins already.
 async fn check_config(config: &Config, flags: RunFlags, report_logins: bool) -> Result<()> {
     let started = Instant::now();
+    timetable(config)?;
+    Keys::existing(&config.backups_dir, &config.backup.passphrase)?;
     let http = app::http_client(config)?;
     let source = app::open_account(&config.backups_dir, &http, &config.source, "source").await?;
     let source = Endpoint {

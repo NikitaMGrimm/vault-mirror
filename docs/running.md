@@ -9,7 +9,7 @@
 | `vault-mirror init [--dir DIR]` | Asks for the accounts, checks the logins, writes `vault-mirror.env` and `compose.yaml` in an existing directory, and shows what the first run would do. |
 | `vault-mirror run` | Does one run. `--allow-overwrite`, `--allow-mass-delete` and `--reverse` get past a [safety check](how-it-works.md#safety-checks) for this run. |
 | `vault-mirror daemon` | Runs once when it starts, then on `SCHEDULE`. On Ctrl-C, or `SIGTERM` on Unix, it lets a run in progress finish, then stops. |
-| `vault-mirror check` | Logs in, counts what's in each vault, and shows what a run would do. It never changes either vault. It takes the same flags as `run`. |
+| `vault-mirror check` | Checks your schedule if set, opens the backup key if you have one, then logs in and previews the run. It takes the same flags as `run` and never changes either vault. |
 | `vault-mirror snapshots` | Lists the backup snapshots. |
 | `vault-mirror export --output DIR` | Decrypts a snapshot and its attachments into a new directory. |
 | `vault-mirror healthcheck [--max-age-hours N]` | Exits successfully only if the last run succeeded recently: within 26 hours, or, if `SCHEDULE` runs less than daily, until two hours after the next run is due. `--max-age-hours` sets the limit yourself. The container image uses it as its health check. |

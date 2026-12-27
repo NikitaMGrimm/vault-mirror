@@ -53,16 +53,15 @@ pub struct Keys {
 }
 
 impl Keys {
-    /// The key for writing backups. It is created on first use, but never in
-    /// a directory that already holds snapshots: they need the old key, and a
-    /// new one would only hide that it is gone.
-    pub fn open(backups: &Path, passphrase: &str) -> Result<Self> {
+    /// Opens the backup key without creating it. Only a fresh setup can
+    /// have no key: existing snapshots need the original one.
+    pub fn existing(backups: &Path, passphrase: &str) -> Result<Option<Self>> {
         let path = backups.join(KEY_FILE);
         if path
             .try_exists()
             .with_context(|| format!("reading {}", path.display()))?
         {
-            return Self::from_key_file(backups, passphrase);
+            return Self::from_key_file(backups, passphrase).map(Some);
         }
         for role in ROLES {
             if !scan(&backups.join(role), true)?.is_empty() {
@@ -75,6 +74,15 @@ impl Keys {
                 );
             }
         }
+        Ok(None)
+    }
+
+    /// The key for writing backups, created on first use.
+    pub fn open(backups: &Path, passphrase: &str) -> Result<Self> {
+        if let Some(keys) = Self::existing(backups, passphrase)? {
+            return Ok(keys);
+        }
+        let path = backups.join(KEY_FILE);
         create_private_dir(backups)?;
         // age deprecates X25519 for lacking post-quantum security. Every key
         // file holds one, and the recovery docs decrypt with `age -d -i`.
