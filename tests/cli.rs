@@ -1085,6 +1085,63 @@ fn unreachable_settings(dir: &std::path::Path, extra: &str) -> std::path::PathBu
 }
 
 #[test]
+fn check_opens_existing_backup_keys_without_creating_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = unreachable_settings(dir.path(), "");
+    let key = dir.path().join("key.age");
+    let check = |passphrase: &str, expected: &str| {
+        let output = vault_mirror()
+            .arg("--env-file")
+            .arg(&settings)
+            .arg("check")
+            .env("BACKUP_PASSPHRASE", passphrase)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!error.contains(passphrase));
+        assert!(error.contains(expected), "expected {expected}");
+    };
+
+    // A fresh setup and a usable key both get as far as the server.
+    let server = "expected an http or https URL";
+    check("synthetic passphrase", server);
+    assert!(!key.exists());
+    vault_mirror::store::Keys::open(dir.path(), "synthetic passphrase").unwrap();
+    check("wrong passphrase", "the backup passphrase does not open");
+    check("synthetic passphrase", server);
+
+    fs::remove_file(&key).unwrap();
+    fs::create_dir_all(dir.path().join("source/20261014T030000Z")).unwrap();
+    check("synthetic passphrase", "key.age is missing");
+    assert!(!key.exists());
+}
+
+#[test]
+fn check_validates_the_schedule_and_time_zone_before_login() {
+    for (setting, expected) in [
+        ("SCHEDULE=invalid", "SCHEDULE is an invalid cron schedule"),
+        ("SCHEDULE=0 0 31 2 *", "the cron schedule never runs again"),
+        (
+            "SCHEDULE=0 3 * * *\nTZ=Mars/Olympus",
+            "TZ is not a known time zone",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = unreachable_settings(dir.path(), setting);
+        let output = vault_mirror()
+            .arg("--env-file")
+            .arg(settings)
+            .arg("check")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
+        assert!(!dir.path().join("state.json").exists());
+    }
+}
+
+#[test]
 fn an_impossible_schedule_stops_before_the_first_run() {
     let dir = tempfile::tempdir().unwrap();
     let settings = unreachable_settings(dir.path(), "SCHEDULE=0 0 31 2 *\n");
