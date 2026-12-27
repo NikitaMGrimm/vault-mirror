@@ -724,24 +724,29 @@ fn a_missing_ca_file_does_not_suppress_the_failure_notification() {
     server.join().unwrap();
 
     assert_eq!(output.status.code(), Some(1));
-    let status = app::read_status(dir.path()).unwrap();
-    assert_eq!(status.failure_stage.as_deref(), Some("configuration"));
+    let (request_line, body) = notifications
+        .try_recv()
+        .expect("no failure notification arrived");
+    let persisted = fs::read_to_string(app::status_path(dir.path())).unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    for diagnostic in [stdout.as_ref(), stderr.as_ref()] {
+    for (channel, diagnostic) in [
+        ("stdout", stdout.as_ref()),
+        ("stderr", stderr.as_ref()),
+        ("status file", persisted.as_str()),
+        ("notification body", body.as_str()),
+    ] {
         for secret in [
             token,
             "synthetic passphrase",
             "synthetic secret",
             "synthetic password",
         ] {
-            assert!(!diagnostic.contains(secret), "a secret was exposed");
+            assert!(!diagnostic.contains(secret), "{channel} exposed a secret");
         }
     }
-    // The output was checked for secrets above.
-    let (request_line, body) = notifications.try_recv().unwrap_or_else(|_| {
-        panic!("no failure notification arrived; stdout:\n{stdout}\nstderr:\n{stderr}")
-    });
+    let status = app::read_status(dir.path()).unwrap();
+    assert_eq!(status.failure_stage.as_deref(), Some("configuration"));
     assert!(request_line.starts_with("POST /notify?token="));
     assert_eq!(body, app::describe(&status));
     assert!(body.starts_with("vault-mirror FAILED; during configuration: "));
