@@ -51,8 +51,11 @@ another account.
 
 ## Quick start
 
-You need Docker, your main account, and a second account for the destination.
-vault-mirror stores both accounts' API keys and master passwords; see
+Using a native binary? Follow [Without Docker](https://github.com/NikitaMGrimm/vault-mirror/blob/main/docs/getting-started.md#without-docker).
+
+You need Docker Compose, your main account and a second account for the
+destination. vault-mirror stores both accounts' API keys and master
+passwords. See
 [Security](https://github.com/NikitaMGrimm/vault-mirror/blob/main/SECURITY.md) for what that means.
 
 1. In the web vault of each account, open **Settings → Security → Keys** and
@@ -67,11 +70,17 @@ vault-mirror stores both accounts' API keys and master passwords; see
      ghcr.io/nikitamgrimm/vault-mirror:0.9 init
    ```
 
-3. Start it:
+3. Review the plan that `init` shows. Save `BACKUP_PASSPHRASE` from
+   `vault-mirror.env` somewhere you can reach without either vault or the backup disk.
+
+4. If the plan looks right, start the first run:
 
    ```sh
    docker compose up -d
    ```
+
+5. After the first run, copy `backups/key.age` to the same safe place.
+   [Recovery](https://github.com/NikitaMGrimm/vault-mirror/blob/main/docs/backups.md#restore-with-vault-mirror) needs both the key file and the passphrase.
 
 vault-mirror now runs on the schedule you chose. [Getting
 started](https://github.com/NikitaMGrimm/vault-mirror/blob/main/docs/getting-started.md) explains each step.
