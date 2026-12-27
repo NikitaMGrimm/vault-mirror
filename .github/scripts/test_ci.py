@@ -34,6 +34,7 @@ with tempfile.TemporaryDirectory(prefix="vault-mirror-ci-changes-") as directory
     output = Path(directory) / "outputs"
     run(["git", "init", "-b", "main", str(root)], directory).check_returncode()
     run(["git", "config", "user.name", "Local CI test"], root).check_returncode()
+    run(["git", "config", "diff.renames", "true"], root).check_returncode()
     run(
         ["git", "config", "user.email", "test@example.invalid"], root
     ).check_returncode()
@@ -50,9 +51,11 @@ with tempfile.TemporaryDirectory(prefix="vault-mirror-ci-changes-") as directory
     run(["git", "commit", "-m", "test: base"], root).check_returncode()
     base = run(["git", "rev-parse", "HEAD"], root).stdout.strip()
 
-    def classify_change(label, files, base_sha, code, image):
+    def classify_change(label, files, base_sha, code, image, *, rename=None):
         """Reset each case to the same base and execute the workflow's own classifier."""
         run(["git", "checkout", "-q", "--detach", base], root).check_returncode()
+        if rename:
+            run(["git", "mv", *rename], root).check_returncode()
         for name in files:
             (root / name).write_text(f"changed by {label}\n")
         run(
@@ -84,6 +87,14 @@ with tempfile.TemporaryDirectory(prefix="vault-mirror-ci-changes-") as directory
     classify_change("no_change", [], base, False, False)
     classify_change("no_base", ["README.md"], "", True, True)
     classify_change("unknown_base", ["README.md"], "0" * 40, True, True)
+    classify_change(
+        "code_moved_into_docs", [], base, True, True,
+        rename=("src/main.rs", "docs/main.rs"),
+    )
+    classify_change(
+        "guide_renamed", [], base, False, True,
+        rename=("docs/configuration.md", "docs/config.md"),
+    )
 
 image_job = workflow.split("\n  image:\n", 1)[1].split("\n  # ", 1)[0]
 assert "if: needs.changes.outputs.image == 'true'" in image_job, (

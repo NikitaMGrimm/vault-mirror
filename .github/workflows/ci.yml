@@ -45,7 +45,8 @@ jobs:
             echo "image=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git diff --name-only "$BASE" HEAD | tee changed
+          # Include the old path when a file moves into docs or assets.
+          git diff --no-renames --name-only "$BASE" HEAD | tee changed
           code=false
           if grep -qvE '\.md$|^docs/|^assets/' changed; then code=true; fi
           image=$code
